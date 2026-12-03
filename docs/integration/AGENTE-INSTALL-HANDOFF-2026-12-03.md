@@ -13,3 +13,19 @@ Exports ./bridge, ./bridge/host y ./sdk; scripts install:check y bridge:contract
 
 ## Encargo Codex
 Trabaja exclusivamente en agntia-clientes. Ejecuta primero P0 y contrasta README con implementación; enumera patchsets y archivos, evita duplicados. Implementa cambios seguros locales y documenta comandos de instalación, evidencia y bloqueos. Nunca modifiques agente, ni despliegues ni habilites efectos reales. Si el padre carece de interfaz necesaria, describe el contrato requerido y marca NO_GO.
+
+## Macroturno de código · 2026-12-03
+
+- Base inspeccionada: `0ed7744f1ddf74ea305a84cf38b37eea6f509b38`.
+- Paquete declarativo: `@agntia-install/agntia-clientes`, en `integration/agente-module`. Expone el manifiesto y calcula huellas de artefactos previamente construidos. El host conserva registro, identidad, permisos, auditoría y ejecución.
+- Fuentes reutilizadas: `src/bridge/host.ts`, `src/bridge/http-host.ts`, `src/sdk/client.ts`.
+- Estado: DECLARED. Pendientes las pruebas en consumidor aislado, la certificación y la decisión GO/NO_GO.
+- Pendiente de integración: Proveer HostPort con verificación de principal y aprobación, y validar persistencia y eventos de Cliente con Postgres aislado.
+
+### Conectores y acciones manuales
+
+- **Correo y helpdesk**. Proveedor, cuenta, scopes, permisos, secretos y prueba controlada se deben fijar con el operador tras elegir el adaptador. Estado DECLARED. Sin credenciales configuradas.
+
+### Empaquetado y rollback
+
+Construir el paquete declarativo con `npm pack ./integration/agente-module --ignore-scripts`. En el macroturno de verificación, instalar el tarball en un consumidor temporal e importar `@agntia-install/agntia-clientes`. Para revertir el ensayo, quitar la dependencia y restaurar el lockfile desde el punto de partida del consumidor. Los artefactos de servicio usan sus mecanismos nativos. La huella SHA-256 identifica bytes y requiere cotejo con procedencia fiable antes de instalar.

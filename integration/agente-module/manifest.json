@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "moduleId": "agntia-clientes",
+  "domain": "clientes",
+  "version": "0.1.0",
+  "kind": "service",
+  "state": "DECLARED",
+  "enabled": false,
+  "artifacts": [
+    {
+      "ecosystem": "npm",
+      "package": "agntia-clientes",
+      "sourceDirectory": "."
+    }
+  ],
+  "sopReferences": [
+    "docs/README.md",
+    "docs/campaigns/34-sdk-typescript-hono-y-tools-nominadas.md",
+    "docs/campaigns/35-bridge-del-padre-y-eventos-interoperables.md"
+  ],
+  "capabilitySources": [
+    "src/bridge/host.ts",
+    "src/bridge/http-host.ts",
+    "src/sdk/client.ts"
+  ],
+  "capabilities": [],
+  "connectors": [
+    {
+      "category": "Correo y helpdesk",
+      "state": "DECLARED",
+      "enabled": false
+    }
+  ]
+}
