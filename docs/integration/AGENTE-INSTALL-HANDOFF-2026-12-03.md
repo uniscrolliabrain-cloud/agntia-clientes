@@ -29,3 +29,11 @@ Trabaja exclusivamente en agntia-clientes. Ejecuta primero P0 y contrasta README
 ### Empaquetado y rollback
 
 Construir el paquete declarativo con `npm pack ./integration/agente-module --ignore-scripts`. En el macroturno de verificación, instalar el tarball en un consumidor temporal e importar `@agntia-install/agntia-clientes`. Para revertir el ensayo, quitar la dependencia y restaurar el lockfile desde el punto de partida del consumidor. Los artefactos de servicio usan sus mecanismos nativos. La huella SHA-256 identifica bytes y requiere cotejo con procedencia fiable antes de instalar.
+
+## Macroturno de verificación · 2026-12-03
+
+- **GO condicionado.** Typecheck, 13 tests, 11 garantías del bridge y 10 garantías de instalación pasaron. Se ajustó el verificador de tarballs. El servidor rechazó peticiones sin JWT y cerró con SIGTERM.
+- Base de campaña en GitHub: `3ed740add1e92ca0bf4aa9b079b2dbd9f6e59f58`.
+- Evidencia común: Empaquetado npm del módulo declarativo, instalación offline en un consumidor temporal, importación ESM, estados deshabilitados, huellas reproducibles con ficheros sintéticos, rechazo de entradas inválidas y retirada del paquete comprobados.
+- Pendiente: Verificar HostPort, dos tenants y persistencia Postgres con el padre. El ensayo usó almacenamiento en memoria.
+- La calificación corresponde al alcance indicado. La integración con el registro y las autorizaciones de agente queda pendiente. Sin cambios de estado en el host, conectores reales ni despliegue.

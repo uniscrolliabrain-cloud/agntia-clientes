@@ -54,14 +54,15 @@ async function main(): Promise<void> {
   let child: ChildProcess | null = null;
 
   try {
-    const packed = execFileSync("npm", ["pack", "--pack-destination", packDir, "--silent"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    })
-      .trim()
-      .split("\n")
-      .filter(Boolean)
-      .at(-1) as string;
+    execFileSync("npm", ["run", "build"], { stdio: "inherit" });
+    execFileSync("npm", ["pack", "--ignore-scripts", "--pack-destination", packDir], {
+      stdio: "inherit",
+    });
+    const tarballs = readdirSync(packDir).filter((file) => file.endsWith(".tgz"));
+    if (tarballs.length !== 1) {
+      throw new Error(`Se esperaba un tarball en el directorio temporal; se encontraron ${tarballs.length}`);
+    }
+    const packed = tarballs[0]!;
     const tarball = join(packDir, packed);
     check("npm pack produce un tarball", existsSync(tarball), packed);
 
