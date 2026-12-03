@@ -1,11 +1,15 @@
-# Handoff de instalación autónoma en agente — agntia-clientes
-Fecha: 2026-12-03. Estado inicial según README de main: SKELETON_IMPLEMENTED; 114 tests; bridge HostPort documentado. Brecha prioritaria: Instalar puente, probar contrato y proveedores.
+# Mini auditoría y campaña de instalación — agntia-clientes
+Fecha 2026-12-03. Auditoría estática, sin tests ejecutados ni instalación real.
 
-## Mandato a Codex
-Trabaja SOLO en este repositorio. Examina main, ramas exclusivas, código real, dependencias, tests, SDKs, APIs, CI y SHA. Lee el repositorio agente exclusivamente para descubrir interfaces existentes; NO modifiques agente, ni despliegues, ni actives efectos reales.
+## Hallazgo y brecha propia
+Exports ./bridge, ./bridge/host y ./sdk; scripts install:check y bridge:contract. Reutilizar puente HostPort, probar paquete en consumidor temporal y Postgres.
 
-Construye matriz de capacidades por dominio, SOP, contrato, pruebas, proveedor y estado DECLARED/INSTALLED/CONNECTED/VERIFIED/ENABLED; no declares operativas las capacidades documentales. Audita proveedores Composio, MCP y APIs directas, scopes, cuentas, credenciales y secretos necesarios, sin almacenar secretos. Reutiliza identidad, kernel, autorización, runtime y auditoría del host; no crees un segundo kernel.
+## Campaña de código en este repositorio
+- P0 AUDIT: main y ramas exclusivas, SHAs, archivos, scripts, SDK/API, CI y contratos. Comparar agente SOLO en lectura; documentar rutas y hunks antes de codificar.
+- P1 MANIFEST: ontología, dominio, SOPs, capacidades y estados DECLARED/INSTALLED/CONNECTED/VERIFIED/ENABLED, sin confundir documentación con runtime.
+- P2 INSTALL: reutilizar código y construir SDK/adapter/instalador idempotente solo donde falte, con dry-run, healthcheck y rollback.
+- P3 CONNECT: matriz Composio/MCP/API directa por capacidad, scopes, cuentas manuales, secretos, proveedores y pruebas; opt-in sin credenciales.
+- P4 CERT: typecheck/build/tests, paquete en consumidor temporal, contrato, multitenancy, fail-closed, rollback y GO/NO_GO.
 
-Diseña y ejecuta en este repo, tras diagnóstico, oleadas: P0 inventario y compatibilidad; P1 manifiesto versionado y exportaciones tipadas; P2 SDK/HTTP o adaptador host y mecanismo de instalación idempotente; P3 conectores opt-in; P4 tests de instalación limpia, healthcheck, contrato, tenant isolation, denegación por defecto y rollback. Enumera archivos/hunks y dependencias antes de cambios. Documenta comandos reproducibles, matriz de bloqueos y GO/NO_GO. Si la interfaz del host no permite instalar sin tocarlo, registra la incompatibilidad y propón contrato mínimo sin modificar el padre.
-
-El resultado debe permitir instalar o registrar este módulo sin afirmar capacidades no verificadas. La instalación no concede permisos ni habilita efectos externos.
+## Encargo Codex
+Trabaja exclusivamente en agntia-clientes. Ejecuta primero P0 y contrasta README con implementación; enumera patchsets y archivos, evita duplicados. Implementa cambios seguros locales y documenta comandos de instalación, evidencia y bloqueos. Nunca modifiques agente, ni despliegues ni habilites efectos reales. Si el padre carece de interfaz necesaria, describe el contrato requerido y marca NO_GO.
