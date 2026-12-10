@@ -183,7 +183,10 @@ test("captacion: motion free-audit con consent → offer → stages", () => {
     enrollmentId: enrollment.id,
     actorId: ACTOR,
   });
-  assert.equal(step1.currentStep, 1);
+  assert.equal(step1.enrollment.currentStep, 1);
+  assert.equal(step1.receipt.effect, "none");
+  assert.equal(step1.receipt.requiresApproval, true);
+  assert.equal(step1.receipt.channel, "email");
 
   const offer = ledger.createOffer({
     tenantId: TENANT_A,
@@ -304,4 +307,123 @@ test("captacion: assertTenantIntegrity no detecta fuga entre tenants", () => {
     capturedBy: ACTOR,
   });
   assert.doesNotThrow(() => ledger.assertTenantIntegrity());
+});
+
+test("MT06: consent de email no autoriza el paso de linkedin", () => {
+  const ledger = new AcquisitionLedger();
+  const { lead, opportunity } = ledger.captureLead({
+    tenantId: TENANT_A,
+    source: "linkedin",
+    sourceRef: "li-seq",
+    emailRef: "mix@example.com",
+    capturedBy: ACTOR,
+  });
+  ledger.recordConsent({
+    tenantId: TENANT_A,
+    subjectRef: "mix@example.com",
+    channel: "email",
+    purpose: "commercial_outreach",
+    action: "grant",
+    legalBasis: "consent",
+    evidenceRef: "ev-email",
+  });
+  const enrollment = ledger.enrollSequence({
+    tenantId: TENANT_A,
+    opportunityId: opportunity.id,
+    subjectRef: lead.emailRef!,
+  });
+  ledger.advanceSequence({ tenantId: TENANT_A, enrollmentId: enrollment.id, actorId: ACTOR });
+  ledger.advanceSequence({ tenantId: TENANT_A, enrollmentId: enrollment.id, actorId: ACTOR });
+  assert.throws(
+    () => ledger.advanceSequence({ tenantId: TENANT_A, enrollmentId: enrollment.id, actorId: ACTOR }),
+    (error: unknown) => error instanceof ServiceError && error.status === 403,
+  );
+  ledger.recordConsent({
+    tenantId: TENANT_A,
+    subjectRef: "mix@example.com",
+    channel: "linkedin",
+    purpose: "commercial_outreach",
+    action: "grant",
+    legalBasis: "consent",
+    evidenceRef: "ev-li",
+  });
+  const linkedin = ledger.advanceSequence({ tenantId: TENANT_A, enrollmentId: enrollment.id, actorId: ACTOR });
+  assert.equal(linkedin.receipt.channel, "linkedin");
+  assert.equal(linkedin.receipt.effect, "none");
+});
+
+test("MT06: completar la secuencia marca completed y no admite otro paso", () => {
+  const ledger = new AcquisitionLedger();
+  const { lead, opportunity } = ledger.captureLead({
+    tenantId: TENANT_A,
+    source: "email",
+    sourceRef: "complete",
+    emailRef: "done@example.com",
+    capturedBy: ACTOR,
+  });
+  for (const channel of ["email", "linkedin"] as const) {
+    ledger.recordConsent({
+      tenantId: TENANT_A,
+      subjectRef: "done@example.com",
+      channel,
+      purpose: "commercial_outreach",
+      action: "grant",
+      legalBasis: "consent",
+      evidenceRef: `ev-${channel}`,
+    });
+  }
+  const enrollment = ledger.enrollSequence({
+    tenantId: TENANT_A,
+    opportunityId: opportunity.id,
+    subjectRef: lead.emailRef!,
+  });
+  let last = enrollment;
+  for (let i = 0; i < 4; i++) {
+    const advanced = ledger.advanceSequence({ tenantId: TENANT_A, enrollmentId: last.id, actorId: ACTOR });
+    last = advanced.enrollment;
+    assert.equal(advanced.receipt.effect, "none");
+    assert.equal(advanced.receipt.requiresApproval, true);
+  }
+  assert.equal(last.state, "completed");
+  assert.throws(
+    () => ledger.advanceSequence({ tenantId: TENANT_A, enrollmentId: last.id, actorId: ACTOR }),
+    (error: unknown) => error instanceof ServiceError && error.status === 409,
+  );
+});
+
+test("MT06: withdraw bloquea un enroll nuevo", () => {
+  const ledger = new AcquisitionLedger();
+  const { opportunity } = ledger.captureLead({
+    tenantId: TENANT_A,
+    source: "email",
+    sourceRef: "w",
+    emailRef: "stop@example.com",
+    capturedBy: ACTOR,
+  });
+  ledger.recordConsent({
+    tenantId: TENANT_A,
+    subjectRef: "stop@example.com",
+    channel: "email",
+    purpose: "commercial_outreach",
+    action: "grant",
+    legalBasis: "consent",
+    evidenceRef: "ev",
+  });
+  ledger.recordConsent({
+    tenantId: TENANT_A,
+    subjectRef: "stop@example.com",
+    channel: "email",
+    purpose: "commercial_outreach",
+    action: "withdraw",
+    legalBasis: "consent",
+  });
+  assert.throws(
+    () =>
+      ledger.enrollSequence({
+        tenantId: TENANT_A,
+        opportunityId: opportunity.id,
+        subjectRef: "stop@example.com",
+      }),
+    (error: unknown) => error instanceof ServiceError && error.status === 403,
+  );
 });

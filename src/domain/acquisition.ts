@@ -7,7 +7,7 @@
  * el ledger OutboundIntent + approval del padre cuando exista wiring.
  */
 import { conflict, forbidden, invalid, notFound } from "../lib/errors.ts";
-import { opaqueId, operationKey } from "../lib/ids.ts";
+import { hashCanonical, opaqueId, operationKey } from "../lib/ids.ts";
 
 export type LeadSource =
   | "linkedin"
@@ -120,6 +120,18 @@ export interface SequenceEnrollment {
   readonly state: "active" | "paused" | "completed" | "cancelled";
   readonly enrolledAt: string;
   readonly updatedAt: string;
+}
+
+
+export interface SequenceStepReceipt {
+  readonly enrollmentId: string;
+  readonly stepOrder: number;
+  readonly channel: OutreachChannel;
+  readonly templateRef: string;
+  readonly requiresConsent: boolean;
+  readonly requiresApproval: true;
+  readonly effect: "none";
+  readonly contentHash: string;
 }
 
 export interface Offer {
@@ -461,12 +473,12 @@ export class AcquisitionLedger {
     return enrollment;
   }
 
-  /** Avanza un paso solo si el step no exige consent roto; no envía. */
+  /** Avanza un paso solo si el step no exige consent roto; no envía. Devuelve recibo de propuesta. */
   advanceSequence(input: {
     tenantId: string;
     enrollmentId: string;
     actorId: string;
-  }): SequenceEnrollment {
+  }): { enrollment: SequenceEnrollment; receipt: SequenceStepReceipt } {
     const enrollment = this.#enrollments.find(
       (e) => e.id === input.enrollmentId && e.tenantId === input.tenantId,
     );
@@ -479,20 +491,16 @@ export class AcquisitionLedger {
 
     const nextStepIndex = enrollment.currentStep + 1;
     if (nextStepIndex > seq.steps.length) {
-      const done: SequenceEnrollment = {
-        ...enrollment,
-        state: "completed",
-        updatedAt: this.#clock(),
-      };
-      const idx = this.#enrollments.findIndex((e) => e.id === enrollment.id);
-      this.#enrollments[idx] = done;
-      return done;
+      throw conflict("Secuencia ya completada; no hay más pasos");
     }
 
     const step = seq.steps[nextStepIndex - 1];
     if (!step) throw notFound("Paso de secuencia inexistente");
     if (step.requiresConsent && !this.hasActiveOutreachConsent(input.tenantId, enrollment.subjectRef, step.channel)) {
       throw forbidden(`Paso ${step.order} requiere consent activo en ${step.channel}`);
+    }
+    if (step.requiresApproval && !input.actorId) {
+      throw forbidden("Paso requiere actor para proponer; no se envía");
     }
 
     const updated: SequenceEnrollment = {
@@ -503,7 +511,24 @@ export class AcquisitionLedger {
     };
     const idx = this.#enrollments.findIndex((e) => e.id === enrollment.id);
     this.#enrollments[idx] = updated;
-    return updated;
+
+    const receipt: SequenceStepReceipt = {
+      enrollmentId: updated.id,
+      stepOrder: step.order,
+      channel: step.channel,
+      templateRef: step.templateRef,
+      requiresConsent: step.requiresConsent,
+      requiresApproval: true,
+      effect: "none",
+      contentHash: hashCanonical({
+        enrollmentId: updated.id,
+        stepOrder: step.order,
+        channel: step.channel,
+        templateRef: step.templateRef,
+        subjectRef: updated.subjectRef,
+      }),
+    };
+    return { enrollment: updated, receipt };
   }
 
   createOffer(input: {

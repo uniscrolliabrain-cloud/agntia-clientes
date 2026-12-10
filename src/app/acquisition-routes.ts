@@ -201,12 +201,12 @@ export function mountAcquisitionRoutes(app: Hono<AuthContext>, ctx: AppContext):
   app.post("/v1/clientes/sequences/enrollments/:id/advance", async (c) => {
     const actor = c.get("actor");
     requireCapability(actor, "leads.sequence");
-    const enrollment = await withAcquisition(ctx, actor.tenantId, () => ctx.acquisition.advanceSequence({
+    const advanced = await withAcquisition(ctx, actor.tenantId, () => ctx.acquisition.advanceSequence({
       tenantId: actor.tenantId,
       enrollmentId: c.req.param("id"),
       actorId: actor.id,
     }));
-    return c.json({ enrollment, effect: "none" });
+    return c.json({ enrollment: advanced.enrollment, receipt: advanced.receipt, effect: "none" });
   });
 
   app.post("/v1/clientes/offers", async (c) => {

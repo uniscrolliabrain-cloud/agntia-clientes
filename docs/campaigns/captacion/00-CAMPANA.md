@@ -17,7 +17,7 @@ Buscar leads de forma agentica (redes, email, WhatsApp…), calentarlos, ofrecer
 | MT03 | Capacidades nominadas + envelope | `crm.lead.capture`, stage.transition, consent, sequence, offer | Tests de capacidad |
 | MT04 | API Hono de captación (fail-closed) | Rutas `/v1/...` con tenant de sesión | API tests + 401/403 |
 | MT05 | Persistencia Postgres de agregados nuevos | `AcquisitionRepository` + `PgAcquisitionRepository` + migración 0006 | db:verify RLS/dedupe + roundtrip memoria |
-| MT06 | Secuencia free-audit + gates consent | Enroll/advance sin envío real | Tests de withdraw |
+| MT06 | Secuencia free-audit + gates consent | Recibo de paso (effect none) + gate por canal | Tests de withdraw, linkedin y completed |
 | MT07 | Adaptadores canal (stubs) | email/whatsapp/linkedin propose-only | Sin side effects |
 | MT08 | Events outbox `clientes.lead.*` | Eventos tipados para bridge | Schema + tests |
 | MT09 | Vertical slice E2E captación | capture → consent → qualify → offer → sequence | `npm run eval` o script slice |
@@ -50,3 +50,11 @@ No reescribe C01–C42. Añade un vertical de **adquisición** al lado de atenci
 - Rutas hidratan el tenant y vuelcan el snapshot tras cada mutación.
 - Sin `DATABASE_URL` el ledger en memoria sigue siendo la fuente de verdad.
 - `db:verify` cubre tablas, RLS cross-tenant, dedupe único e insert denegado.
+
+
+## Estado 2026-12-10 (MT06)
+
+- `advanceSequence` devuelve recibo de propuesta: canal, plantilla, `requiresApproval: true`, `effect: "none"`, hash determinista. No envía.
+- Gate por canal: un grant de email no autoriza el paso de LinkedIn.
+- Withdraw bloquea enroll nuevo y el siguiente advance.
+- Al completar los 4 pasos el enrollment queda `completed`; otro advance es 409.

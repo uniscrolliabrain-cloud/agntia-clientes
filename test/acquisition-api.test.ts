@@ -216,3 +216,46 @@ test("captacion API: enroll y advance de secuencia free-audit no envian", async 
   assert.equal(advanced.body.effect, "none");
   assert.ok(advanced.body.enrollment.currentStep >= 1);
 });
+
+test("MT06: withdraw por API bloquea el siguiente advance", async () => {
+  const app = createApp(testContext());
+  const auth = token(USERS.ownerA, TENANT_A);
+  const captured = await call(app, "/v1/clientes/leads", {
+    method: "POST",
+    token: auth,
+    body: { source: "email", sourceRef: "wd", emailRef: "wd@example.com" },
+  });
+  assert.equal(captured.status, 201);
+  await call(app, "/v1/clientes/outreach-consents", {
+    method: "POST",
+    token: auth,
+    body: {
+      subjectRef: "wd@example.com",
+      channel: "email",
+      action: "grant",
+      legalBasis: "consent",
+      evidenceRef: "ev-wd",
+    },
+  });
+  const enrolled = await call(app, "/v1/clientes/sequences/enrollments", {
+    method: "POST",
+    token: auth,
+    body: { opportunityId: captured.body.opportunity.id, subjectRef: "wd@example.com" },
+  });
+  assert.equal(enrolled.status, 201);
+  await call(app, "/v1/clientes/outreach-consents", {
+    method: "POST",
+    token: auth,
+    body: {
+      subjectRef: "wd@example.com",
+      channel: "email",
+      action: "withdraw",
+      legalBasis: "consent",
+    },
+  });
+  const blocked = await call(app, `/v1/clientes/sequences/enrollments/${enrolled.body.enrollment.id}/advance`, {
+    method: "POST",
+    token: auth,
+  });
+  assert.equal(blocked.status, 403);
+});
