@@ -1,0 +1,37 @@
+# Campaña · Captación comercial y free-audit (extensión de agntia-clientes)
+
+**Estado:** en curso · **Rama:** `campaign/captacion-leads` · **No modifica `/agente`**
+
+Extiende el esqueleto SKELETON_IMPLEMENTED con capacidades nativas de **prospección → calentamiento → auditoría gratis de alto ROI → vertical**, reutilizando isolation, consent, outbound ledger y estilo de errores ya existentes.
+
+## Objetivo de producto (founder)
+
+Buscar leads de forma agentica (redes, email, WhatsApp…), calentarlos, ofrecer auditorías gratis con servicios IA de alto ROI y vender verticales — sin vender aún el software propio. CRM nativo en este hijo; el padre instalará el paquete cuando A08/C8 lo permitan.
+
+## Macroturnos
+
+| MT | Título | Entrega | Gate |
+|---|---|---|---|
+| MT01 | Baseline y alcance captación | Este documento + decisión de extender clientes (no repo nuevo) | Doc aceptado |
+| MT02 | Dominio Lead/Opportunity/Consent/Sequence/Offer | `src/domain/acquisition.ts` + tests | `npm test` incluye acquisition |
+| MT03 | Capacidades nominadas + envelope | `crm.lead.capture`, stage.transition, consent, sequence, offer | Tests de capacidad |
+| MT04 | API Hono de captación (fail-closed) | Rutas `/v1/...` con tenant de sesión | API tests + 401/403 |
+| MT05 | Persistencia Postgres de agregados nuevos | Migración + store durable opcional | db tests o memoria declarada |
+| MT06 | Secuencia free-audit + gates consent | Enroll/advance sin envío real | Tests de withdraw |
+| MT07 | Adaptadores canal (stubs) | email/whatsapp/linkedin propose-only | Sin side effects |
+| MT08 | Events outbox `clientes.lead.*` | Eventos tipados para bridge | Schema + tests |
+| MT09 | Vertical slice E2E captación | capture → consent → qualify → offer → sequence | `npm run eval` o script slice |
+| MT10 | Informe, CI verde, handoff | Informe plantilla + PR | CI success |
+
+## Principios (heredados)
+
+- LLM no envía; solo propone.
+- Consent por canal es puerta de `audit_offered`, enroll y proposeOffer.
+- Dedupe por email/phone/linkedin/domain dentro del tenant.
+- Cross-tenant: 404/not_found, nunca filtración.
+- Idempotencia y versión en opportunity.
+- Sin proveedores reales en esta campaña.
+
+## Relación con campañas 01–42
+
+No reescribe C01–C42. Añade un vertical de **adquisición** al lado de atención/onboarding. C15 (CRM Twenty) sigue opcional; el directorio nativo de leads no depende de Twenty.
