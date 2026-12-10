@@ -5,6 +5,7 @@ import type { AuthContext } from "./http.ts";
 import { requireCapability } from "../auth/principal.ts";
 import { notFound } from "../lib/errors.ts";
 import type { LeadSource, OpportunityStage, OutreachChannel } from "../domain/acquisition.ts";
+import type { AcquisitionChannel } from "../channels/acquisition.ts";
 
 /**
  * Rutas de captación comercial (extensión free-audit).
@@ -244,6 +245,39 @@ export function mountAcquisitionRoutes(app: Hono<AuthContext>, ctx: AppContext):
     requireCapability(actor, "leads.read");
     const items = await readAcquisition(ctx, actor.tenantId, () => ctx.acquisition.listOffers(actor.tenantId));
     return c.json({ items, denominator: items.length });
+  });
+
+
+  const ProposeChannelBody = z
+    .object({
+      channel: z.enum(["email", "whatsapp", "linkedin"]),
+      subjectRef: z.string().min(1).max(400),
+      templateRef: z.string().min(1).max(200),
+      opportunityId: z.string().max(200).nullable().optional(),
+      enrollmentId: z.string().max(200).nullable().optional(),
+      stepOrder: z.number().int().positive().nullable().optional(),
+    })
+    .strict();
+
+  app.post("/v1/clientes/channel-proposals", async (c) => {
+    const actor = c.get("actor");
+    requireCapability(actor, "leads.sequence");
+    const body = ProposeChannelBody.parse(await c.req.json());
+    const hasConsent = await readAcquisition(ctx, actor.tenantId, () =>
+      ctx.acquisition.hasActiveOutreachConsent(actor.tenantId, body.subjectRef, body.channel as OutreachChannel),
+    );
+    const proposal = ctx.acquisitionChannels.propose({
+      tenantId: actor.tenantId,
+      channel: body.channel as AcquisitionChannel,
+      subjectRef: body.subjectRef,
+      templateRef: body.templateRef,
+      opportunityId: body.opportunityId ?? null,
+      enrollmentId: body.enrollmentId ?? null,
+      stepOrder: body.stepOrder ?? null,
+      hasConsent,
+      actorId: actor.id,
+    });
+    return c.json({ proposal, effect: "none", sends: ctx.acquisitionChannels.sends }, 201);
   });
 
   // 404 explícito si se pide un lead de otro tenant vía id inventado: el ledger ya lanza notFound.

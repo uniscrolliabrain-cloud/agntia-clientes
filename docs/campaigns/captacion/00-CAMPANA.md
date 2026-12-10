@@ -18,7 +18,7 @@ Buscar leads de forma agentica (redes, email, WhatsApp…), calentarlos, ofrecer
 | MT04 | API Hono de captación (fail-closed) | Rutas `/v1/...` con tenant de sesión | API tests + 401/403 |
 | MT05 | Persistencia Postgres de agregados nuevos | `AcquisitionRepository` + `PgAcquisitionRepository` + migración 0006 | db:verify RLS/dedupe + roundtrip memoria |
 | MT06 | Secuencia free-audit + gates consent | Recibo de paso (effect none) + gate por canal | Tests de withdraw, linkedin y completed |
-| MT07 | Adaptadores canal (stubs) | email/whatsapp/linkedin propose-only | Sin side effects |
+| MT07 | Adaptadores canal (stubs) | `AcquisitionChannelPort` propose-only | sends=0; dispatch fail-closed |
 | MT08 | Events outbox `clientes.lead.*` | Eventos tipados para bridge | Schema + tests |
 | MT09 | Vertical slice E2E captación | capture → consent → qualify → offer → sequence | `npm run eval` o script slice |
 | MT10 | Informe, CI verde, handoff | Informe plantilla + PR | CI success |
@@ -58,3 +58,10 @@ No reescribe C01–C42. Añade un vertical de **adquisición** al lado de atenci
 - Gate por canal: un grant de email no autoriza el paso de LinkedIn.
 - Withdraw bloquea enroll nuevo y el siguiente advance.
 - Al completar los 4 pasos el enrollment queda `completed`; otro advance es 409.
+
+
+## Estado 2026-12-10 (MT07)
+
+- Puerto `AcquisitionChannelPort` para email, WhatsApp y LinkedIn.
+- Solo `propose`. No hay envío: `dispatch()` falla cerrado y `sends` permanece en 0.
+- La ruta `/v1/clientes/channel-proposals` exige consent del canal y devuelve `effect: none`.

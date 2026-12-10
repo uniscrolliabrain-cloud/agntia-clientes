@@ -23,6 +23,7 @@ import { DeterministicGateway, type ModelGateway } from "../domain/proposals.ts"
 import { OutboundLedger } from "../domain/outbound.ts";
 import { AcquisitionLedger } from "../domain/acquisition.ts";
 import type { AcquisitionRepository } from "../storage/acquisition.ts";
+import { AcquisitionChannelPort } from "../channels/acquisition.ts";
 import { ProcessingLedger } from "../privacy/processing.ts";
 import { PrivacyService } from "../privacy/requests.ts";
 import { AgreementRegistry } from "../service/agreements.ts";
@@ -95,6 +96,7 @@ export interface AppContext {
   /** Captación free-audit. El ledger es la vista de trabajo; acquisitionStore es la vía durable opcional. */
   acquisition: AcquisitionLedger;
   acquisitionStore: AcquisitionRepository | null;
+  acquisitionChannels: AcquisitionChannelPort;
   /** Tenants ya hidratados desde el store en este proceso. */
   acquisitionHydrated: Set<string>;
 }
@@ -196,6 +198,7 @@ export function buildContext(options: ContextOptions = {}): AppContext {
   const mandatesVerifier = new MandateVerifier({ hmacSecret: FIXTURE_SECRET, clock });
   const intents = new OutboundLedger({ clock });
   const acquisition = new AcquisitionLedger({ now: () => clock.now().toISOString() });
+  const acquisitionChannels = new AcquisitionChannelPort({ now: () => clock.now().toISOString() });
   const handoffs = new HandoffService({ clock });
   const onboarding = new OnboardingService({ clock });
   const budget = new BudgetLedger({ clock });
@@ -263,6 +266,7 @@ export function buildContext(options: ContextOptions = {}): AppContext {
     transport,
     acquisition,
     acquisitionStore: options.acquisitionRepository ?? null,
+    acquisitionChannels,
     acquisitionHydrated: new Set(),
   };
 
