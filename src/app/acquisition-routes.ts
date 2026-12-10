@@ -122,6 +122,14 @@ export function mountAcquisitionRoutes(app: Hono<AuthContext>, ctx: AppContext):
       notesRef: body.notesRef ?? null,
       capturedBy: actor.id,
     }));
+    if (result.created) {
+      ctx.acquisitionEvents.publish({
+        type: "clientes.lead.captured",
+        tenantId: actor.tenantId,
+        actorRef: actor.id,
+        refs: { leadId: result.lead.id, opportunityId: result.opportunity.id, source: result.lead.source },
+      });
+    }
     return c.json(
       {
         lead: result.lead,
@@ -166,6 +174,12 @@ export function mountAcquisitionRoutes(app: Hono<AuthContext>, ctx: AppContext):
       expectedVersion: body.expectedVersion,
       actorId: actor.id,
     }));
+    ctx.acquisitionEvents.publish({
+      type: "clientes.opportunity.stage_changed",
+      tenantId: actor.tenantId,
+      actorRef: actor.id,
+      refs: { opportunityId: opportunity.id, stage: opportunity.stage, version: `ver_${opportunity.version}` },
+    });
     return c.json({ opportunity, effect: "none" });
   });
 
@@ -183,6 +197,12 @@ export function mountAcquisitionRoutes(app: Hono<AuthContext>, ctx: AppContext):
       evidenceRef: body.evidenceRef ?? null,
       version: body.version,
     }));
+    ctx.acquisitionEvents.publish({
+      type: "clientes.consent.recorded",
+      tenantId: actor.tenantId,
+      actorRef: actor.id,
+      refs: { consentId: consent.id, channel: consent.channel, action: consent.action },
+    });
     return c.json({ consent, effect: "none" }, 201);
   });
 
@@ -207,6 +227,16 @@ export function mountAcquisitionRoutes(app: Hono<AuthContext>, ctx: AppContext):
       enrollmentId: c.req.param("id"),
       actorId: actor.id,
     }));
+    ctx.acquisitionEvents.publish({
+      type: "clientes.sequence.advanced",
+      tenantId: actor.tenantId,
+      actorRef: actor.id,
+      refs: {
+        enrollmentId: advanced.enrollment.id,
+        step: `step_${advanced.receipt.stepOrder}`,
+        channel: advanced.receipt.channel,
+      },
+    });
     return c.json({ enrollment: advanced.enrollment, receipt: advanced.receipt, effect: "none" });
   });
 
@@ -233,6 +263,12 @@ export function mountAcquisitionRoutes(app: Hono<AuthContext>, ctx: AppContext):
       offerId: c.req.param("id"),
       actorId: actor.id,
     }));
+    ctx.acquisitionEvents.publish({
+      type: "clientes.offer.proposed",
+      tenantId: actor.tenantId,
+      actorRef: actor.id,
+      refs: { offerId: offer.id, opportunityId: offer.opportunityId, kind: offer.kind },
+    });
     return c.json({
       offer,
       effect: "none",
@@ -276,6 +312,12 @@ export function mountAcquisitionRoutes(app: Hono<AuthContext>, ctx: AppContext):
       stepOrder: body.stepOrder ?? null,
       hasConsent,
       actorId: actor.id,
+    });
+    ctx.acquisitionEvents.publish({
+      type: "clientes.channel.proposed",
+      tenantId: actor.tenantId,
+      actorRef: actor.id,
+      refs: { proposalId: proposal.id, channel: proposal.channel },
     });
     return c.json({ proposal, effect: "none", sends: ctx.acquisitionChannels.sends }, 201);
   });

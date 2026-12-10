@@ -43,7 +43,13 @@ export type DomainEventType =
   | "clientes.handoff.required"
   | "clientes.knowledge.gap"
   | "clientes.health.changed"
-  | "clientes.review.required";
+  | "clientes.review.required"
+  | "clientes.lead.captured"
+  | "clientes.opportunity.stage_changed"
+  | "clientes.consent.recorded"
+  | "clientes.offer.proposed"
+  | "clientes.sequence.advanced"
+  | "clientes.channel.proposed";
 
 export interface DomainEvent {
   id: string;

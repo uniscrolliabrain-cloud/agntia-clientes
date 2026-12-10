@@ -19,7 +19,7 @@ Buscar leads de forma agentica (redes, email, WhatsApp…), calentarlos, ofrecer
 | MT05 | Persistencia Postgres de agregados nuevos | `AcquisitionRepository` + `PgAcquisitionRepository` + migración 0006 | db:verify RLS/dedupe + roundtrip memoria |
 | MT06 | Secuencia free-audit + gates consent | Recibo de paso (effect none) + gate por canal | Tests de withdraw, linkedin y completed |
 | MT07 | Adaptadores canal (stubs) | `AcquisitionChannelPort` propose-only | sends=0; dispatch fail-closed |
-| MT08 | Events outbox `clientes.lead.*` | Eventos tipados para bridge | Schema + tests |
+| MT08 | Events outbox `clientes.lead.*` | Bus tipado + stage en Outbox | ADTC sin PII + aislamiento |
 | MT09 | Vertical slice E2E captación | capture → consent → qualify → offer → sequence | `npm run eval` o script slice |
 | MT10 | Informe, CI verde, handoff | Informe plantilla + PR | CI success |
 
@@ -65,3 +65,10 @@ No reescribe C01–C42. Añade un vertical de **adquisición** al lado de atenci
 - Puerto `AcquisitionChannelPort` para email, WhatsApp y LinkedIn.
 - Solo `propose`. No hay envío: `dispatch()` falla cerrado y `sends` permanece en 0.
 - La ruta `/v1/clientes/channel-proposals` exige consent del canal y devuelve `effect: none`.
+
+
+## Estado 2026-12-10 (MT08)
+
+- Eventos `clientes.lead.captured`, `opportunity.stage_changed`, `consent.recorded`, `offer.proposed`, `sequence.advanced`, `channel.proposed`.
+- Se validan con ADTC antes de publicarse. Refs opacas: sin email ni teléfono.
+- El outbox recibe el kind y el id del evento. Publicar no envía ni autoriza.

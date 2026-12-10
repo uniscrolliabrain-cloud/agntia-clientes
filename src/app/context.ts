@@ -24,6 +24,7 @@ import { OutboundLedger } from "../domain/outbound.ts";
 import { AcquisitionLedger } from "../domain/acquisition.ts";
 import type { AcquisitionRepository } from "../storage/acquisition.ts";
 import { AcquisitionChannelPort } from "../channels/acquisition.ts";
+import { AcquisitionEventBus } from "../domain/acquisition-events.ts";
 import { ProcessingLedger } from "../privacy/processing.ts";
 import { PrivacyService } from "../privacy/requests.ts";
 import { AgreementRegistry } from "../service/agreements.ts";
@@ -97,6 +98,7 @@ export interface AppContext {
   acquisition: AcquisitionLedger;
   acquisitionStore: AcquisitionRepository | null;
   acquisitionChannels: AcquisitionChannelPort;
+  acquisitionEvents: AcquisitionEventBus;
   /** Tenants ya hidratados desde el store en este proceso. */
   acquisitionHydrated: Set<string>;
 }
@@ -199,6 +201,8 @@ export function buildContext(options: ContextOptions = {}): AppContext {
   const intents = new OutboundLedger({ clock });
   const acquisition = new AcquisitionLedger({ now: () => clock.now().toISOString() });
   const acquisitionChannels = new AcquisitionChannelPort({ now: () => clock.now().toISOString() });
+  const outbox = new Outbox({ clock });
+  const acquisitionEvents = new AcquisitionEventBus(outbox, { now: () => clock.now().toISOString() });
   const handoffs = new HandoffService({ clock });
   const onboarding = new OnboardingService({ clock });
   const budget = new BudgetLedger({ clock });
@@ -262,11 +266,12 @@ export function buildContext(options: ContextOptions = {}): AppContext {
     metrics,
     logger,
     anam,
-    outbox: new Outbox({ clock }),
+    outbox,
     transport,
     acquisition,
     acquisitionStore: options.acquisitionRepository ?? null,
     acquisitionChannels,
+    acquisitionEvents,
     acquisitionHydrated: new Set(),
   };
 

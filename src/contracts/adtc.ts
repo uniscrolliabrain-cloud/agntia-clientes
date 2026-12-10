@@ -36,6 +36,12 @@ export const ADTC_EVENT_TYPE_MAP: Record<DomainEventType, string> = {
   "clientes.knowledge.gap": "clientes.knowledge.gap",
   "clientes.health.changed": "clientes.customer_health.changed",
   "clientes.review.required": "clientes.review.required",
+  "clientes.lead.captured": "clientes.lead.captured",
+  "clientes.opportunity.stage_changed": "clientes.opportunity.stage_changed",
+  "clientes.consent.recorded": "clientes.consent.recorded",
+  "clientes.offer.proposed": "clientes.offer.proposed",
+  "clientes.sequence.advanced": "clientes.sequence.advanced",
+  "clientes.channel.proposed": "clientes.channel.proposed",
 };
 
 export const AdtcEvent = z
