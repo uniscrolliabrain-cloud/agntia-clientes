@@ -105,6 +105,37 @@ export function createAgentTools(client: ClientesClient): AgentTool<z.ZodTypeAny
     },
   };
 
+
+  const leadCapture: AgentTool<z.ZodTypeAny, unknown> = {
+    name: "clientes_lead_capture",
+    description: "Captura un lead en el tenant del principal. No envía nada.",
+    input: z
+      .object({
+        source: z.enum(["linkedin", "email", "whatsapp", "web_form", "referral", "import", "manual", "agentic_search"]),
+        sourceRef: z.string().min(1).max(500),
+        organizationName: z.string().max(300).nullable().optional(),
+        contactName: z.string().max(300).nullable().optional(),
+        emailRef: z.string().max(400).nullable().optional(),
+        phoneRef: z.string().max(80).nullable().optional(),
+        linkedinRef: z.string().max(400).nullable().optional(),
+        domainRef: z.string().max(300).nullable().optional(),
+        notesRef: z.string().max(500).nullable().optional(),
+      })
+      .strict(),
+    handler: async () => {
+      throw forbidden("Captura de lead requiere la ruta autenticada /v1/clientes/leads");
+    },
+  };
+
+  const pipelineSnapshot: AgentTool<z.ZodTypeAny, unknown> = {
+    name: "clientes_pipeline_snapshot",
+    description: "Lee el snapshot de oportunidades del tenant. Sin efectos.",
+    input: z.object({}).strict(),
+    handler: async () => {
+      throw forbidden("Snapshot de pipeline requiere la ruta autenticada /v1/clientes/opportunities");
+    },
+  };
+
   return [
     readCase,
     timeline,
@@ -114,6 +145,8 @@ export function createAgentTools(client: ClientesClient): AgentTool<z.ZodTypeAny
     healthExplain,
     reportRead,
     integrationHealth,
+    leadCapture,
+    pipelineSnapshot,
   ];
 }
 

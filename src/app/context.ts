@@ -21,6 +21,10 @@ import { AuthorityMap, DEFAULT_AUTHORITY_MAP } from "../domain/authority.ts";
 import { KnowledgeBase } from "../domain/knowledge.ts";
 import { DeterministicGateway, type ModelGateway } from "../domain/proposals.ts";
 import { OutboundLedger } from "../domain/outbound.ts";
+import { AcquisitionLedger } from "../domain/acquisition.ts";
+import type { AcquisitionRepository } from "../storage/acquisition.ts";
+import { AcquisitionChannelPort } from "../channels/acquisition.ts";
+import { AcquisitionEventBus } from "../domain/acquisition-events.ts";
 import { ProcessingLedger } from "../privacy/processing.ts";
 import { PrivacyService } from "../privacy/requests.ts";
 import { AgreementRegistry } from "../service/agreements.ts";
@@ -90,6 +94,13 @@ export interface AppContext {
   anam: AnamPresence;
   outbox: Outbox;
   transport: HttpTransport;
+  /** Captación free-audit. El ledger es la vista de trabajo; acquisitionStore es la vía durable opcional. */
+  acquisition: AcquisitionLedger;
+  acquisitionStore: AcquisitionRepository | null;
+  acquisitionChannels: AcquisitionChannelPort;
+  acquisitionEvents: AcquisitionEventBus;
+  /** Tenants ya hidratados desde el store en este proceso. */
+  acquisitionHydrated: Set<string>;
 }
 
 const FIXTURE_SECRET = "fixture-hmac-secret-not-a-real-credential";
@@ -164,6 +175,8 @@ export interface ContextOptions {
   approvalRepository?: ApprovalRepository;
   intentRepository?: IntentRepository;
   planRepository?: PlanRepository;
+  /** Store durable de captación (PostgreSQL). Sin él, el ledger en memoria es la fuente de verdad. */
+  acquisitionRepository?: AcquisitionRepository;
   /** Semilla de fixtures sintéticas: activa por defecto fuera de producción. */
   seed?: boolean;
 }
@@ -186,6 +199,10 @@ export function buildContext(options: ContextOptions = {}): AppContext {
   const twinsRegistry = new TwinRegistry();
   const mandatesVerifier = new MandateVerifier({ hmacSecret: FIXTURE_SECRET, clock });
   const intents = new OutboundLedger({ clock });
+  const acquisition = new AcquisitionLedger({ now: () => clock.now().toISOString() });
+  const acquisitionChannels = new AcquisitionChannelPort({ now: () => clock.now().toISOString() });
+  const outbox = new Outbox({ clock });
+  const acquisitionEvents = new AcquisitionEventBus(outbox, { now: () => clock.now().toISOString() });
   const handoffs = new HandoffService({ clock });
   const onboarding = new OnboardingService({ clock });
   const budget = new BudgetLedger({ clock });
@@ -249,8 +266,13 @@ export function buildContext(options: ContextOptions = {}): AppContext {
     metrics,
     logger,
     anam,
-    outbox: new Outbox({ clock }),
+    outbox,
     transport,
+    acquisition,
+    acquisitionStore: options.acquisitionRepository ?? null,
+    acquisitionChannels,
+    acquisitionEvents,
+    acquisitionHydrated: new Set(),
   };
 
   if (options.seed !== false && config.env !== "production") seedContext(ctx);

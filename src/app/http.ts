@@ -14,6 +14,7 @@ import { renderCasePage, renderPortalHome } from "./ui.ts";
 import { seedContext } from "./context.ts";
 import { mintDevToken, assertDevTokensAllowed } from "../auth/dev-token.ts";
 import { NonBlockingMetrics } from "../observability/nonblocking.ts";
+import { mountAcquisitionRoutes } from "./acquisition-routes.ts";
 
 /**
  * API nominada /v1/clientes (CLI-C34). Sin proxy genérico: rutas exactas,
@@ -630,6 +631,8 @@ export function createApp(ctx: AppContext): Hono<AuthContext> {
     });
     return c.json({ token, kind: "development_only" });
   });
+
+  mountAcquisitionRoutes(app, ctx);
 
   app.notFound(() => {
     throw notFound();
