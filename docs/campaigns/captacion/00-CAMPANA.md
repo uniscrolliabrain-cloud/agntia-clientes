@@ -20,8 +20,8 @@ Buscar leads de forma agentica (redes, email, WhatsApp…), calentarlos, ofrecer
 | MT06 | Secuencia free-audit + gates consent | Recibo de paso (effect none) + gate por canal | Tests de withdraw, linkedin y completed |
 | MT07 | Adaptadores canal (stubs) | `AcquisitionChannelPort` propose-only | sends=0; dispatch fail-closed |
 | MT08 | Events outbox `clientes.lead.*` | Bus tipado + stage en Outbox | ADTC sin PII + aislamiento |
-| MT09 | Vertical slice E2E captación | capture → consent → qualify → offer → sequence | `npm run eval` o script slice |
-| MT10 | Informe, CI verde, handoff | Informe plantilla + PR | CI success |
+| MT09 | Vertical slice E2E captación | Ver `01-HANDOFF-PROD.md` §5 | Slice PASS, sends=0 |
+| MT10 | Informe founder | `02-INFORME-FOUNDER.md` (lo escribe el siguiente agente) | CI success |
 
 ## Principios (heredados)
 
