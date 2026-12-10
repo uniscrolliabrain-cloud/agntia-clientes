@@ -20,7 +20,7 @@ Buscar leads de forma agentica (redes, email, WhatsApp…), calentarlos, ofrecer
 | MT06 | Secuencia free-audit + gates consent | Recibo de paso (effect none) + gate por canal | Tests de withdraw, linkedin y completed |
 | MT07 | Adaptadores canal (stubs) | `AcquisitionChannelPort` propose-only | sends=0; dispatch fail-closed |
 | MT08 | Events outbox `clientes.lead.*` | Bus tipado + stage en Outbox | ADTC sin PII + aislamiento |
-| MT09 | Vertical slice E2E captación | Ver `01-HANDOFF-PROD.md` §5 | Slice PASS, sends=0 |
+| MT09 | Vertical slice E2E captación | Escenario J en `npm run eval` | PASS, sends=0, sin PII |
 | MT10 | Informe founder | `02-INFORME-FOUNDER.md` (lo escribe el siguiente agente) | CI success |
 
 ## Principios (heredados)
@@ -72,3 +72,9 @@ No reescribe C01–C42. Añade un vertical de **adquisición** al lado de atenci
 - Eventos `clientes.lead.captured`, `opportunity.stage_changed`, `consent.recorded`, `offer.proposed`, `sequence.advanced`, `channel.proposed`.
 - Se validan con ADTC antes de publicarse. Refs opacas: sin email ni teléfono.
 - El outbox recibe el kind y el id del evento. Publicar no envía ni autoriza.
+
+## Estado 2026-12-11 (MT09)
+
+- Escenario J en `src/eval/e2e.ts`: capture → replay → gate → qualify → consent → offer → enroll → advance.
+- `scripts/acquisition-slice.ts` corre solo ese escenario.
+- Asserts: effect none, sends=0, eventos tipados sin email, cross-tenant 404.
