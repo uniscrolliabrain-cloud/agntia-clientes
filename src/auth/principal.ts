@@ -61,6 +61,12 @@ export const ROLE_CAPABILITIES: Record<string, readonly string[]> = {
     "privacy.request",
     "integrations.read",
     "advisor.session",
+    "leads.read",
+    "leads.capture",
+    "leads.stage",
+    "leads.consent",
+    "leads.sequence",
+    "leads.offer",
   ],
   operator: [
     "clients.read",
@@ -72,6 +78,12 @@ export const ROLE_CAPABILITIES: Record<string, readonly string[]> = {
     "reports.read",
     "handoff.manage",
     "advisor.session",
+    "leads.read",
+    "leads.capture",
+    "leads.stage",
+    "leads.consent",
+    "leads.sequence",
+    "leads.offer",
   ],
   reviewer: [
     "clients.read",
@@ -80,6 +92,7 @@ export const ROLE_CAPABILITIES: Record<string, readonly string[]> = {
     "reply.approve",
     "knowledge.read",
     "reports.read",
+    "leads.read",
   ],
   contact_portal: ["cases.read_own", "reply.propose_own", "knowledge.read_public"],
 };
