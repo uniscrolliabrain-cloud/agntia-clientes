@@ -1,7 +1,7 @@
 -- Campaña captación · Agregados de leads (MT05).
 -- Mismo patrón document jsonb + columnas proyectadas + RLS por tenant.
--- En este macroturno el ledger de dominio sigue en memoria; el esquema deja
--- lista la vía durable opcional (db tests o memoria declarada).
+-- Esquema durable de captación. El ledger de dominio se hidrata y vuelca
+-- aquí cuando hay AcquisitionRepository (DATABASE_URL). Sin store, memoria.
 
 create table if not exists acquisition_leads (
   tenant_id text not null references tenants(id),

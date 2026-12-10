@@ -22,6 +22,7 @@ import { KnowledgeBase } from "../domain/knowledge.ts";
 import { DeterministicGateway, type ModelGateway } from "../domain/proposals.ts";
 import { OutboundLedger } from "../domain/outbound.ts";
 import { AcquisitionLedger } from "../domain/acquisition.ts";
+import type { AcquisitionRepository } from "../storage/acquisition.ts";
 import { ProcessingLedger } from "../privacy/processing.ts";
 import { PrivacyService } from "../privacy/requests.ts";
 import { AgreementRegistry } from "../service/agreements.ts";
@@ -91,8 +92,11 @@ export interface AppContext {
   anam: AnamPresence;
   outbox: Outbox;
   transport: HttpTransport;
-  /** Captación free-audit (memoria; migración 0006 existe para durable posterior). */
+  /** Captación free-audit. El ledger es la vista de trabajo; acquisitionStore es la vía durable opcional. */
   acquisition: AcquisitionLedger;
+  acquisitionStore: AcquisitionRepository | null;
+  /** Tenants ya hidratados desde el store en este proceso. */
+  acquisitionHydrated: Set<string>;
 }
 
 const FIXTURE_SECRET = "fixture-hmac-secret-not-a-real-credential";
@@ -167,6 +171,8 @@ export interface ContextOptions {
   approvalRepository?: ApprovalRepository;
   intentRepository?: IntentRepository;
   planRepository?: PlanRepository;
+  /** Store durable de captación (PostgreSQL). Sin él, el ledger en memoria es la fuente de verdad. */
+  acquisitionRepository?: AcquisitionRepository;
   /** Semilla de fixtures sintéticas: activa por defecto fuera de producción. */
   seed?: boolean;
 }
@@ -256,6 +262,8 @@ export function buildContext(options: ContextOptions = {}): AppContext {
     outbox: new Outbox({ clock }),
     transport,
     acquisition,
+    acquisitionStore: options.acquisitionRepository ?? null,
+    acquisitionHydrated: new Set(),
   };
 
   if (options.seed !== false && config.env !== "production") seedContext(ctx);

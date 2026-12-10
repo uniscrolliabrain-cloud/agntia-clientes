@@ -227,6 +227,15 @@ export function freeAuditSequence(tenantId: string): SequenceDefinition {
   };
 }
 
+export interface AcquisitionSnapshot {
+  readonly leads: readonly Lead[];
+  readonly opportunities: readonly Opportunity[];
+  readonly consents: readonly OutreachConsent[];
+  readonly sequences: readonly SequenceDefinition[];
+  readonly enrollments: readonly SequenceEnrollment[];
+  readonly offers: readonly Offer[];
+}
+
 export class AcquisitionLedger {
   readonly #leads: Lead[] = [];
   readonly #opportunities: Opportunity[] = [];
@@ -584,6 +593,45 @@ export class AcquisitionLedger {
         if (opp && opp.tenantId !== lead.tenantId) throw conflict("lead/opportunity cross-tenant");
       }
     }
+  }
+
+
+  snapshot(tenantId: string): AcquisitionSnapshot {
+    return {
+      leads: this.#leads.filter((row) => row.tenantId === tenantId),
+      opportunities: this.#opportunities.filter((row) => row.tenantId === tenantId),
+      consents: this.#consents.filter((row) => row.tenantId === tenantId),
+      sequences: this.#sequences.filter((row) => row.tenantId === tenantId),
+      enrollments: this.#enrollments.filter((row) => row.tenantId === tenantId),
+      offers: this.#offers.filter((row) => row.tenantId === tenantId),
+    };
+  }
+
+  /** Sustituye el estado del tenant (hidratación durable). No toca otros tenants. */
+  replaceTenant(tenantId: string, snapshot: AcquisitionSnapshot): void {
+    const keep = <T extends { tenantId: string }>(rows: T[]): T[] => rows.filter((row) => row.tenantId !== tenantId);
+    this.#leads.splice(0, this.#leads.length, ...keep(this.#leads), ...snapshot.leads.map((row) => ({ ...row, tenantId })));
+    this.#opportunities.splice(
+      0,
+      this.#opportunities.length,
+      ...keep(this.#opportunities),
+      ...snapshot.opportunities.map((row) => ({ ...row, tenantId })),
+    );
+    this.#consents.splice(0, this.#consents.length, ...keep(this.#consents), ...snapshot.consents.map((row) => ({ ...row, tenantId })));
+    this.#sequences.splice(
+      0,
+      this.#sequences.length,
+      ...keep(this.#sequences),
+      ...snapshot.sequences.map((row) => ({ ...row, tenantId })),
+    );
+    this.#enrollments.splice(
+      0,
+      this.#enrollments.length,
+      ...keep(this.#enrollments),
+      ...snapshot.enrollments.map((row) => ({ ...row, tenantId })),
+    );
+    this.#offers.splice(0, this.#offers.length, ...keep(this.#offers), ...snapshot.offers.map((row) => ({ ...row, tenantId })));
+    this.assertTenantIntegrity();
   }
 
   #createOpportunity(tenantId: string, leadId: string, ownerRef: string | null): Opportunity {

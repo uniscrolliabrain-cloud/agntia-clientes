@@ -81,12 +81,34 @@ const OfferBody = z
   })
   .strict();
 
+
+async function ensureHydrated(ctx: AppContext, tenantId: string): Promise<void> {
+  if (!ctx.acquisitionStore || ctx.acquisitionHydrated.has(tenantId)) return;
+  const snapshot = await ctx.acquisitionStore.load(tenantId);
+  ctx.acquisition.replaceTenant(tenantId, snapshot);
+  ctx.acquisitionHydrated.add(tenantId);
+}
+
+async function withAcquisition<T>(ctx: AppContext, tenantId: string, mutate: () => T): Promise<T> {
+  await ensureHydrated(ctx, tenantId);
+  const result = mutate();
+  if (ctx.acquisitionStore) {
+    await ctx.acquisitionStore.save(tenantId, ctx.acquisition.snapshot(tenantId));
+  }
+  return result;
+}
+
+async function readAcquisition<T>(ctx: AppContext, tenantId: string, read: () => T): Promise<T> {
+  await ensureHydrated(ctx, tenantId);
+  return read();
+}
+
 export function mountAcquisitionRoutes(app: Hono<AuthContext>, ctx: AppContext): void {
   app.post("/v1/clientes/leads", async (c) => {
     const actor = c.get("actor");
     requireCapability(actor, "leads.capture");
     const body = CaptureBody.parse(await c.req.json());
-    const result = ctx.acquisition.captureLead({
+    const result = await withAcquisition(ctx, actor.tenantId, () => ctx.acquisition.captureLead({
       tenantId: actor.tenantId,
       source: body.source as LeadSource,
       sourceRef: body.sourceRef,
@@ -98,7 +120,7 @@ export function mountAcquisitionRoutes(app: Hono<AuthContext>, ctx: AppContext):
       domainRef: body.domainRef ?? null,
       notesRef: body.notesRef ?? null,
       capturedBy: actor.id,
-    });
+    }));
     return c.json(
       {
         lead: result.lead,
@@ -111,24 +133,24 @@ export function mountAcquisitionRoutes(app: Hono<AuthContext>, ctx: AppContext):
     );
   });
 
-  app.get("/v1/clientes/leads", (c) => {
+  app.get("/v1/clientes/leads", async (c) => {
     const actor = c.get("actor");
     requireCapability(actor, "leads.read");
-    const items = ctx.acquisition.listLeads(actor.tenantId);
+    const items = await readAcquisition(ctx, actor.tenantId, () => ctx.acquisition.listLeads(actor.tenantId));
     return c.json({ items, denominator: items.length });
   });
 
-  app.get("/v1/clientes/leads/:id", (c) => {
+  app.get("/v1/clientes/leads/:id", async (c) => {
     const actor = c.get("actor");
     requireCapability(actor, "leads.read");
-    const lead = ctx.acquisition.requireLead(actor.tenantId, c.req.param("id"));
+    const lead = await readAcquisition(ctx, actor.tenantId, () => ctx.acquisition.requireLead(actor.tenantId, c.req.param("id")));
     return c.json({ lead });
   });
 
-  app.get("/v1/clientes/opportunities", (c) => {
+  app.get("/v1/clientes/opportunities", async (c) => {
     const actor = c.get("actor");
     requireCapability(actor, "leads.read");
-    const items = ctx.acquisition.listOpportunities(actor.tenantId);
+    const items = await readAcquisition(ctx, actor.tenantId, () => ctx.acquisition.listOpportunities(actor.tenantId));
     return c.json({ items, denominator: items.length });
   });
 
@@ -136,13 +158,13 @@ export function mountAcquisitionRoutes(app: Hono<AuthContext>, ctx: AppContext):
     const actor = c.get("actor");
     requireCapability(actor, "leads.stage");
     const body = StageBody.parse(await c.req.json());
-    const opportunity = ctx.acquisition.transitionStage({
+    const opportunity = await withAcquisition(ctx, actor.tenantId, () => ctx.acquisition.transitionStage({
       tenantId: actor.tenantId,
       opportunityId: c.req.param("id"),
       to: body.to as OpportunityStage,
       expectedVersion: body.expectedVersion,
       actorId: actor.id,
-    });
+    }));
     return c.json({ opportunity, effect: "none" });
   });
 
@@ -150,7 +172,7 @@ export function mountAcquisitionRoutes(app: Hono<AuthContext>, ctx: AppContext):
     const actor = c.get("actor");
     requireCapability(actor, "leads.consent");
     const body = ConsentBody.parse(await c.req.json());
-    const consent = ctx.acquisition.recordConsent({
+    const consent = await withAcquisition(ctx, actor.tenantId, () => ctx.acquisition.recordConsent({
       tenantId: actor.tenantId,
       subjectRef: body.subjectRef,
       channel: body.channel as OutreachChannel,
@@ -159,7 +181,7 @@ export function mountAcquisitionRoutes(app: Hono<AuthContext>, ctx: AppContext):
       legalBasis: body.legalBasis,
       evidenceRef: body.evidenceRef ?? null,
       version: body.version,
-    });
+    }));
     return c.json({ consent, effect: "none" }, 201);
   });
 
@@ -167,23 +189,23 @@ export function mountAcquisitionRoutes(app: Hono<AuthContext>, ctx: AppContext):
     const actor = c.get("actor");
     requireCapability(actor, "leads.sequence");
     const body = EnrollBody.parse(await c.req.json());
-    const enrollment = ctx.acquisition.enrollSequence({
+    const enrollment = await withAcquisition(ctx, actor.tenantId, () => ctx.acquisition.enrollSequence({
       tenantId: actor.tenantId,
       opportunityId: body.opportunityId,
       subjectRef: body.subjectRef,
       sequenceKey: body.sequenceKey,
-    });
+    }));
     return c.json({ enrollment, effect: "none", note: "Enroll no envía; steps requieren approval" }, 201);
   });
 
   app.post("/v1/clientes/sequences/enrollments/:id/advance", async (c) => {
     const actor = c.get("actor");
     requireCapability(actor, "leads.sequence");
-    const enrollment = ctx.acquisition.advanceSequence({
+    const enrollment = await withAcquisition(ctx, actor.tenantId, () => ctx.acquisition.advanceSequence({
       tenantId: actor.tenantId,
       enrollmentId: c.req.param("id"),
       actorId: actor.id,
-    });
+    }));
     return c.json({ enrollment, effect: "none" });
   });
 
@@ -191,25 +213,25 @@ export function mountAcquisitionRoutes(app: Hono<AuthContext>, ctx: AppContext):
     const actor = c.get("actor");
     requireCapability(actor, "leads.offer");
     const body = OfferBody.parse(await c.req.json());
-    const offer = ctx.acquisition.createOffer({
+    const offer = await withAcquisition(ctx, actor.tenantId, () => ctx.acquisition.createOffer({
       tenantId: actor.tenantId,
       opportunityId: body.opportunityId,
       kind: body.kind,
       title: body.title,
       vertical: body.vertical,
       summaryRef: body.summaryRef,
-    });
+    }));
     return c.json({ offer, effect: "none" }, 201);
   });
 
   app.post("/v1/clientes/offers/:id/propose", async (c) => {
     const actor = c.get("actor");
     requireCapability(actor, "leads.offer");
-    const offer = ctx.acquisition.proposeOffer({
+    const offer = await withAcquisition(ctx, actor.tenantId, () => ctx.acquisition.proposeOffer({
       tenantId: actor.tenantId,
       offerId: c.req.param("id"),
       actorId: actor.id,
-    });
+    }));
     return c.json({
       offer,
       effect: "none",
@@ -217,19 +239,19 @@ export function mountAcquisitionRoutes(app: Hono<AuthContext>, ctx: AppContext):
     });
   });
 
-  app.get("/v1/clientes/offers", (c) => {
+  app.get("/v1/clientes/offers", async (c) => {
     const actor = c.get("actor");
     requireCapability(actor, "leads.read");
-    const items = ctx.acquisition.listOffers(actor.tenantId);
+    const items = await readAcquisition(ctx, actor.tenantId, () => ctx.acquisition.listOffers(actor.tenantId));
     return c.json({ items, denominator: items.length });
   });
 
   // 404 explícito si se pide un lead de otro tenant vía id inventado: el ledger ya lanza notFound.
-  app.get("/v1/clientes/opportunities/:id", (c) => {
+  app.get("/v1/clientes/opportunities/:id", async (c) => {
     const actor = c.get("actor");
     requireCapability(actor, "leads.read");
     try {
-      const opportunity = ctx.acquisition.requireOpportunity(actor.tenantId, c.req.param("id"));
+      const opportunity = await readAcquisition(ctx, actor.tenantId, () => ctx.acquisition.requireOpportunity(actor.tenantId, c.req.param("id")));
       return c.json({ opportunity });
     } catch {
       throw notFound();

@@ -16,7 +16,7 @@ Buscar leads de forma agentica (redes, email, WhatsApp…), calentarlos, ofrecer
 | MT02 | Dominio Lead/Opportunity/Consent/Sequence/Offer | `src/domain/acquisition.ts` + tests | `npm test` incluye acquisition |
 | MT03 | Capacidades nominadas + envelope | `crm.lead.capture`, stage.transition, consent, sequence, offer | Tests de capacidad |
 | MT04 | API Hono de captación (fail-closed) | Rutas `/v1/...` con tenant de sesión | API tests + 401/403 |
-| MT05 | Persistencia Postgres de agregados nuevos | Migración + store durable opcional | db tests o memoria declarada |
+| MT05 | Persistencia Postgres de agregados nuevos | `AcquisitionRepository` + `PgAcquisitionRepository` + migración 0006 | db:verify RLS/dedupe + roundtrip memoria |
 | MT06 | Secuencia free-audit + gates consent | Enroll/advance sin envío real | Tests de withdraw |
 | MT07 | Adaptadores canal (stubs) | email/whatsapp/linkedin propose-only | Sin side effects |
 | MT08 | Events outbox `clientes.lead.*` | Eventos tipados para bridge | Schema + tests |
@@ -43,3 +43,10 @@ No reescribe C01–C42. Añade un vertical de **adquisición** al lado de atenci
 - Tools clientes_lead_capture y clientes_pipeline_snapshot existen pero rechazan y apuntan a la ruta autenticada (no son side-effect).
 - Suite local: 129/129 PASS esperado (typecheck limpio).
 - Pendiente: MT05 durable real, MT07 adaptadores, MT08 outbox tipado, MT09 slice E2E, MT10 informe founder.
+
+## Estado 2026-12-10 (MT05)
+
+- Store durable opcional: `AcquisitionRepository` (memoria o `PgAcquisitionRepository`).
+- Rutas hidratan el tenant y vuelcan el snapshot tras cada mutación.
+- Sin `DATABASE_URL` el ledger en memoria sigue siendo la fuente de verdad.
+- `db:verify` cubre tablas, RLS cross-tenant, dedupe único e insert denegado.

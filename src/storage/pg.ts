@@ -5,6 +5,9 @@ import type {
   Case as CaseDto,
   OutboundIntent,
 } from "../contracts/dto.ts";
+import type { AcquisitionSnapshot } from "../domain/acquisition.ts";
+import { emptySnapshot } from "./acquisition.ts";
+import type { AcquisitionRepository } from "./acquisition.ts";
 import type { OnboardingPlan } from "../domain/onboarding.ts";
 import { conflict } from "../lib/errors.ts";
 import type { AuditEntry } from "./memory.ts";
@@ -482,7 +485,160 @@ export class TenantTx {
     );
     return out.rows.length === 1;
   }
+
+
+  async loadAcquisition(): Promise<AcquisitionSnapshot> {
+    const leads = await this.#client.query<{ document: AcquisitionSnapshot["leads"][number] }>(
+      `select document from acquisition_leads order by captured_at`,
+    );
+    const opportunities = await this.#client.query<{ document: AcquisitionSnapshot["opportunities"][number] }>(
+      `select document from acquisition_opportunities order by created_at`,
+    );
+    const consents = await this.#client.query<{ document: AcquisitionSnapshot["consents"][number] }>(
+      `select document from acquisition_outreach_consents order by occurred_at`,
+    );
+    const sequences = await this.#client.query<{ document: AcquisitionSnapshot["sequences"][number] }>(
+      `select document from acquisition_sequences order by created_at`,
+    );
+    const enrollments = await this.#client.query<{ document: AcquisitionSnapshot["enrollments"][number] }>(
+      `select document from acquisition_enrollments order by enrolled_at`,
+    );
+    const offers = await this.#client.query<{ document: AcquisitionSnapshot["offers"][number] }>(
+      `select document from acquisition_offers order by created_at`,
+    );
+    return {
+      leads: leads.rows.map((row) => row.document),
+      opportunities: opportunities.rows.map((row) => row.document),
+      consents: consents.rows.map((row) => row.document),
+      sequences: sequences.rows.map((row) => row.document),
+      enrollments: enrollments.rows.map((row) => row.document),
+      offers: offers.rows.map((row) => row.document),
+    };
+  }
+
+  async saveAcquisition(snapshot: AcquisitionSnapshot): Promise<void> {
+    const tenantId = this.tenantId;
+    for (const lead of snapshot.leads) {
+      await this.#client.query(
+        `insert into acquisition_leads (
+           tenant_id, id, source, source_ref, dedupe_key, organization_name, contact_name,
+           email_ref, phone_ref, linkedin_ref, domain_ref, opportunity_id, captured_by, captured_at, document
+         ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+         on conflict (tenant_id, id) do update set
+           opportunity_id = excluded.opportunity_id,
+           document = excluded.document`,
+        [
+          tenantId, lead.id, lead.source, lead.sourceRef, lead.dedupeKey,
+          lead.organizationName, lead.contactName, lead.emailRef, lead.phoneRef,
+          lead.linkedinRef, lead.domainRef, lead.opportunityId, lead.capturedBy,
+          lead.capturedAt, JSON.stringify(lead),
+        ],
+      );
+    }
+    for (const opp of snapshot.opportunities) {
+      const out = await this.#client.query(
+        `insert into acquisition_opportunities (
+           tenant_id, id, lead_id, stage, owner_ref, vertical, score, version, created_at, updated_at, document
+         ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         on conflict (tenant_id, id) do update set
+           stage = excluded.stage,
+           owner_ref = excluded.owner_ref,
+           vertical = excluded.vertical,
+           score = excluded.score,
+           version = excluded.version,
+           updated_at = excluded.updated_at,
+           document = excluded.document
+         where acquisition_opportunities.version < excluded.version
+         returning id`,
+        [
+          tenantId, opp.id, opp.leadId, opp.stage, opp.ownerRef, opp.vertical, opp.score,
+          opp.version, opp.createdAt, opp.updatedAt, JSON.stringify(opp),
+        ],
+      );
+      if (out.rows.length === 0) {
+        const current = await this.#client.query<{ version: number }>(
+          `select version from acquisition_opportunities where id = $1`,
+          [opp.id],
+        );
+        const version = current.rows[0]?.version;
+        if (version !== undefined && version >= opp.version) {
+          throw conflict("Opportunity durable con versión más nueva");
+        }
+      }
+    }
+    for (const consent of snapshot.consents) {
+      await this.#client.query(
+        `insert into acquisition_outreach_consents (
+           tenant_id, id, subject_ref, channel, purpose, action, legal_basis, evidence_ref, occurred_at, version, document
+         ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         on conflict (tenant_id, id) do nothing`,
+        [
+          tenantId, consent.id, consent.subjectRef, consent.channel, consent.purpose, consent.action,
+          consent.legalBasis, consent.evidenceRef, consent.occurredAt, consent.version, JSON.stringify(consent),
+        ],
+      );
+    }
+    for (const seq of snapshot.sequences) {
+      await this.#client.query(
+        `insert into acquisition_sequences (tenant_id, id, key, name, document)
+         values ($1,$2,$3,$4,$5)
+         on conflict (tenant_id, id) do update set document = excluded.document, name = excluded.name`,
+        [tenantId, seq.id, seq.key, seq.name, JSON.stringify(seq)],
+      );
+    }
+    for (const enrollment of snapshot.enrollments) {
+      await this.#client.query(
+        `insert into acquisition_enrollments (
+           tenant_id, id, sequence_id, opportunity_id, subject_ref, current_step, state, enrolled_at, updated_at, document
+         ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         on conflict (tenant_id, id) do update set
+           current_step = excluded.current_step,
+           state = excluded.state,
+           updated_at = excluded.updated_at,
+           document = excluded.document`,
+        [
+          tenantId, enrollment.id, enrollment.sequenceId, enrollment.opportunityId, enrollment.subjectRef,
+          enrollment.currentStep, enrollment.state, enrollment.enrolledAt, enrollment.updatedAt, JSON.stringify(enrollment),
+        ],
+      );
+    }
+    for (const offer of snapshot.offers) {
+      await this.#client.query(
+        `insert into acquisition_offers (
+           tenant_id, id, opportunity_id, kind, title, vertical, summary_ref, state, created_at, updated_at, document
+         ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         on conflict (tenant_id, id) do update set
+           state = excluded.state,
+           updated_at = excluded.updated_at,
+           document = excluded.document`,
+        [
+          tenantId, offer.id, offer.opportunityId, offer.kind, offer.title, offer.vertical,
+          offer.summaryRef, offer.state, offer.createdAt, offer.updatedAt, JSON.stringify(offer),
+        ],
+      );
+    }
+  }
+
 }
+
+export class PgAcquisitionRepository implements AcquisitionRepository {
+  readonly kind = "postgres" as const;
+  readonly #store: PgStore;
+
+  constructor(store: PgStore) {
+    this.#store = store;
+  }
+
+  async load(tenantId: string): Promise<AcquisitionSnapshot> {
+    const snapshot = await this.#store.withTenant(tenantId, (tx) => tx.loadAcquisition());
+    return snapshot ?? emptySnapshot();
+  }
+
+  async save(tenantId: string, snapshot: AcquisitionSnapshot): Promise<void> {
+    await this.#store.withTenant(tenantId, (tx) => tx.saveAcquisition(snapshot));
+  }
+}
+
 
 export class PgStore {
   readonly #pool: pg.Pool;

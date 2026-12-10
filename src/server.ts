@@ -5,6 +5,7 @@ import { createApp } from "./app/http.ts";
 import { loadConfig } from "./config.ts";
 import { systemClock } from "./lib/time.ts";
 import {
+  PgAcquisitionRepository,
   PgApprovalRepository,
   PgCaseRepository,
   PgIntentRepository,
@@ -12,6 +13,7 @@ import {
   PgProposalRepository,
   PgStore,
 } from "./storage/pg.ts";
+import type { AcquisitionRepository } from "./storage/acquisition.ts";
 import type { CaseRepository } from "./storage/cases.ts";
 import type {
   ApprovalRepository,
@@ -38,6 +40,7 @@ interface DurableWiring {
   approvals: ApprovalRepository;
   intentRepo: IntentRepository;
   plans: PlanRepository;
+  acquisition: AcquisitionRepository;
   close: () => Promise<void>;
 }
 
@@ -53,6 +56,7 @@ async function buildDurable(): Promise<DurableWiring | null> {
       approvals: new PgApprovalRepository(store),
       intentRepo: new PgIntentRepository(store),
       plans: new PgPlanRepository(store),
+      acquisition: new PgAcquisitionRepository(store),
       close: () => store.close(),
     };
   } catch {
@@ -83,6 +87,7 @@ async function main(): Promise<void> {
           approvalRepository: durable.approvals,
           intentRepository: durable.intentRepo,
           planRepository: durable.plans,
+          acquisitionRepository: durable.acquisition,
         }
       : {}),
   });

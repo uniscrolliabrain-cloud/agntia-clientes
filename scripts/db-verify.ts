@@ -227,6 +227,55 @@ async function main(): Promise<void> {
     const deleteCase = await expectError(() => scoped(TENANT_A, `delete from cases where id='case_a' returning id`));
     check("app_api sin privilegio DELETE en cases", deleteCase === "42501", deleteCase);
 
+    // MT05 · Captación durable: tablas, RLS y dedupe por tenant.
+    const acqTables = await admin.query<{ tablename: string }>(
+      `select tablename from pg_tables where schemaname = 'public' and tablename like 'acquisition_%' order by tablename`,
+    );
+    check(
+      "captación: 6 tablas acquisition_*",
+      acqTables.rows.length === 6,
+      acqTables.rows.map((r) => r.tablename).join(","),
+    );
+
+    await scoped(
+      TENANT_A,
+      `insert into acquisition_leads (tenant_id, id, source, source_ref, dedupe_key, captured_by, document)
+       values ($1,'lead_a','email','src-a','email:a@example.com','actor','{}')`,
+      [TENANT_A],
+    );
+    await scoped(
+      TENANT_B,
+      `insert into acquisition_leads (tenant_id, id, source, source_ref, dedupe_key, captured_by, document)
+       values ($1,'lead_b','email','src-b','email:a@example.com','actor','{}')`,
+      [TENANT_B],
+    );
+    const aLeads = await scoped<{ id: string }>(TENANT_A, "select id from acquisition_leads");
+    const bLeads = await scoped<{ id: string }>(TENANT_B, "select id from acquisition_leads");
+    check(
+      "captación: A no ve leads de B",
+      aLeads.length === 1 && aLeads[0]?.id === "lead_a" && bLeads.length === 1 && bLeads[0]?.id === "lead_b",
+      JSON.stringify({ aLeads, bLeads }),
+    );
+    const acqCrossInsert = await expectError(() =>
+      scoped(
+        TENANT_A,
+        `insert into acquisition_leads (tenant_id, id, source, source_ref, dedupe_key, captured_by, document)
+         values ($1,'lead_cross','email','x','email:x@example.com','actor','{}')`,
+        [TENANT_B],
+      ),
+    );
+    check("captación: insert cross-tenant denegado por RLS", acqCrossInsert !== "sin_error", acqCrossInsert);
+
+    const dup = await expectError(() =>
+      scoped(
+        TENANT_A,
+        `insert into acquisition_leads (tenant_id, id, source, source_ref, dedupe_key, captured_by, document)
+         values ($1,'lead_a2','email','src-a2','email:a@example.com','actor','{}')`,
+        [TENANT_A],
+      ),
+    );
+    check("captación: dedupe_key único por tenant", dup === "23505", dup);
+
     // 10. PgStore: el tenant lo fija el store y la conexión del pool no lo arrastra.
     await admin.query(
       `do $$ begin
