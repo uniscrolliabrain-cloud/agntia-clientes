@@ -387,6 +387,7 @@ export class AcquisitionLedger {
 
     if (channel) {
       const last = relevant[relevant.length - 1];
+      if (!last) return false;
       return last.action !== "withdraw";
     }
 
@@ -480,6 +481,7 @@ export class AcquisitionLedger {
     }
 
     const step = seq.steps[nextStepIndex - 1];
+    if (!step) throw notFound("Paso de secuencia inexistente");
     if (step.requiresConsent && !this.hasActiveOutreachConsent(input.tenantId, enrollment.subjectRef, step.channel)) {
       throw forbidden(`Paso ${step.order} requiere consent activo en ${step.channel}`);
     }

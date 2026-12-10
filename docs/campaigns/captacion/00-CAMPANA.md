@@ -35,3 +35,11 @@ Buscar leads de forma agentica (redes, email, WhatsApp…), calentarlos, ofrecer
 ## Relación con campañas 01–42
 
 No reescribe C01–C42. Añade un vertical de **adquisición** al lado de atención/onboarding. C15 (CRM Twenty) sigue opcional; el directorio nativo de leads no depende de Twenty.
+
+## Estado 2026-12-10 (MT03/MT04)
+
+- AcquisitionLedger cableado en AppContext (memoria; migracion 0006_acquisition.sql presente para durable posterior).
+- Rutas montadas en createApp bajo el mismo JWT/tenant.
+- Tools clientes_lead_capture y clientes_pipeline_snapshot existen pero rechazan y apuntan a la ruta autenticada (no son side-effect).
+- Suite local: 129/129 PASS esperado (typecheck limpio).
+- Pendiente: MT05 durable real, MT07 adaptadores, MT08 outbox tipado, MT09 slice E2E, MT10 informe founder.

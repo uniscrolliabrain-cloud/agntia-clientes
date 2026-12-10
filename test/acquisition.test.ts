@@ -70,7 +70,10 @@ test("captacion: mismo email en otro tenant es lead distinto", () => {
   });
   assert.equal(ledger.listLeads(TENANT_A).length, 1);
   assert.equal(ledger.listLeads(TENANT_B).length, 1);
-  assert.notEqual(ledger.listLeads(TENANT_A)[0].id, ledger.listLeads(TENANT_B)[0].id);
+  const a = ledger.listLeads(TENANT_A)[0];
+  const b = ledger.listLeads(TENANT_B)[0];
+  assert.ok(a && b);
+  assert.notEqual(a.id, b.id);
 });
 
 test("captacion: transición ilegal de stage falla cerrada", () => {
