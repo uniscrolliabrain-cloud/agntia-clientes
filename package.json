@@ -26,7 +26,7 @@
     "dev": "node --watch src/server.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-concurrency=1 \"test/**/*.test.ts\"",
-    "eval": "node src/eval/run-e2e.ts",
+    "eval": "node --experimental-strip-types src/eval/run-e2e.ts",
     "reports": "node scripts/write-campaign-annexes.ts",
     "db:verify": "node scripts/db-verify.ts",
     "db:persistence": "node scripts/db-persistence.ts",
