@@ -8,7 +8,9 @@
     ".": "./dist/src/server.js",
     "./bridge": "./dist/src/bridge/http-host.js",
     "./bridge/host": "./dist/src/bridge/host.js",
-    "./sdk": "./dist/src/sdk/client.js"
+    "./sdk": "./dist/src/sdk/client.js",
+    "./case-opening": "./dist/src/service/case-opening.js",
+    "./storage/pg": "./dist/src/storage/pg.js"
   },
   "files": [
     "dist",
