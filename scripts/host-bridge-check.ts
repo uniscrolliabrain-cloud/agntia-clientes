@@ -241,6 +241,29 @@ async function main(): Promise<void> {
       invalidError = error;
     }
     check("respuesta no-JSON se declara upstream_invalid", isServiceError(invalidError, "upstream_invalid"));
+    const malformedHost = new HttpHost({ baseUrl, serviceToken: TOKEN, transport: {
+      async send() { return { status: 200, body: "{}" }; },
+    } });
+    for (const [label, operation] of [
+      ["principal", () => malformedHost.verifyPrincipal("sub_ana")],
+      ["approval", () => malformedHost.requestApproval({ proposalRef: "p", payloadHash: "a".repeat(64) })],
+      ["task", () => malformedHost.recordTask({ assignedBy: "a", assignedTo: "b", evidenceRefs: [] })],
+      ["event", () => malformedHost.publish({
+        id: "evt_3", type: "clientes.handoff.required", tenantId: TENANT,
+        actorRef: "a", correlationId: "corr_3", causationId: null,
+        occurredAt: "2026-11-23T10:01:00.000Z", refs: {},
+      }, { ownerRef: TENANT, sourceId: "agntia-clientes" })],
+    ] as const) {
+      let error: unknown;
+      try { await operation(); } catch (caught) { error = caught; }
+      check("respuesta 2xx mal formada: " + label, isServiceError(error, "upstream_invalid"));
+    }
+    await host.verifyPrincipal("sub_ana");
+    const repeated = standIn.seen.filter(row => row.path === "/internal/host/principal" &&
+      row.body === JSON.stringify({ subjectRef: "sub_ana" }) && row.authorization === `Bearer ${TOKEN}`);
+    check("repetición del mismo principal conserva clave", repeated.length === 2 &&
+      repeated[0]?.idempotencyKey === repeated[1]?.idempotencyKey);
+
   } finally {
     await new Promise<void>((done) => standIn.server.close(() => done()));
   }
