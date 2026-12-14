@@ -1,0 +1,163 @@
+{
+  "schemaVersion": "1.0",
+  "repository": "uniscrolliabrain-cloud/agntia-clientes",
+  "branch": "campaign/dogfooding-01/ag04",
+  "codeSha": "2bb80d85de400b8c006f9de4e2b46666ceee454b",
+  "packageName": "agntia-clientes",
+  "version": "0.1.0",
+  "contractVersion": 1,
+  "manifestDigest": null,
+  "artifactDigest": null,
+  "digestStatus": "NOT_RUN: build and actual manifest measurement pending; no invented pins",
+  "capabilities": [
+    {
+      "nativeId": "clientes.case.read",
+      "semantic": {
+        "family": "capability",
+        "key": "clientes-case-read"
+      },
+      "source": "agntia-clientes",
+      "symbol": "src/sdk/capability-package.ts#CLIENTES_CASE_READ",
+      "dependency": "src/sdk/client.ts#getCase",
+      "originSha": "913443a84b0436de5d8fbccad3d4796ddbe30861",
+      "permission": "cases.read",
+      "effect": "read",
+      "input": "caseId",
+      "output": "tenantId,id,state",
+      "requiresApproval": false,
+      "retryable": false,
+      "roleSuggested": "atencion-al-cliente",
+      "grant": false,
+      "developed": true,
+      "exported": "source-and-package-export-declared",
+      "installed": false,
+      "published": false,
+      "authorized": false,
+      "ready": false,
+      "tested": "NOT_RUN",
+      "blocker": "Trusted host composition and clean build; durable PostgreSQL and canonical event resolver for event operations",
+      "example": {
+        "caseId": "case_fixture"
+      },
+      "expectedResult": "tenantId,id,state"
+    },
+    {
+      "nativeId": "clientes.case.prepare",
+      "semantic": {
+        "family": "capability",
+        "key": "clientes-case-prepare"
+      },
+      "source": "agntia-clientes",
+      "symbol": "src/service/case-opening.ts#CaseOpeningService.prepare",
+      "dependency": "src/domain/case-opening.ts#prepareCaseOpening",
+      "originSha": "959821538901170b580d78e983fa10fd9ed83ff1",
+      "permission": "cases.read",
+      "effect": "read",
+      "input": "eventId",
+      "output": "caseId,eventId,dueAt,slaPolicyId,slaPolicyVersion,inputDigest,effect",
+      "requiresApproval": false,
+      "retryable": false,
+      "roleSuggested": "atencion-al-cliente",
+      "grant": false,
+      "developed": true,
+      "exported": "source-and-package-export-declared",
+      "installed": false,
+      "published": false,
+      "authorized": false,
+      "ready": false,
+      "tested": "NOT_RUN",
+      "blocker": "Trusted host composition and clean build; durable PostgreSQL and canonical event resolver for event operations",
+      "example": {
+        "eventId": "event_fixture"
+      },
+      "expectedResult": "caseId,eventId,dueAt,slaPolicyId,slaPolicyVersion,inputDigest,effect"
+    },
+    {
+      "nativeId": "clientes.case.open",
+      "semantic": {
+        "family": "capability",
+        "key": "clientes-case-open"
+      },
+      "source": "agntia-clientes",
+      "symbol": "src/service/case-opening.ts#CaseOpeningService.open",
+      "dependency": "src/storage/pg.ts#openPreparedCase",
+      "originSha": "80dea6aa82c86c1595117ac41855d2e915a0d0b6",
+      "permission": "cases.write",
+      "effect": "write",
+      "input": "eventId",
+      "output": "CaseOpeningReceipt",
+      "requiresApproval": true,
+      "retryable": false,
+      "roleSuggested": "atencion-al-cliente",
+      "grant": false,
+      "developed": true,
+      "exported": "source-and-package-export-declared",
+      "installed": false,
+      "published": false,
+      "authorized": false,
+      "ready": false,
+      "tested": "NOT_RUN",
+      "blocker": "Trusted host composition and clean build; durable PostgreSQL and canonical event resolver for event operations",
+      "example": {
+        "eventId": "event_fixture"
+      },
+      "expectedResult": "CaseOpeningReceipt"
+    },
+    {
+      "nativeId": "clientes.case.reconcile",
+      "semantic": {
+        "family": "capability",
+        "key": "clientes-case-reconcile"
+      },
+      "source": "agntia-clientes",
+      "symbol": "src/service/case-opening.ts#CaseOpeningService.reconcile",
+      "dependency": "src/storage/pg.ts#getOpeningReceipt",
+      "originSha": "2ea82184f341d2b5788093e85d4509334b79276d",
+      "permission": "cases.read",
+      "effect": "read",
+      "input": "eventId",
+      "output": "CaseOpeningReceipt|null",
+      "requiresApproval": false,
+      "retryable": false,
+      "roleSuggested": "atencion-al-cliente",
+      "grant": false,
+      "developed": true,
+      "exported": "source-and-package-export-declared",
+      "installed": false,
+      "published": false,
+      "authorized": false,
+      "ready": false,
+      "tested": "NOT_RUN",
+      "blocker": "Trusted host composition and clean build; durable PostgreSQL and canonical event resolver for event operations",
+      "example": {
+        "eventId": "event_fixture"
+      },
+      "expectedResult": "CaseOpeningReceipt|null"
+    }
+  ],
+  "internalComponents": [
+    "prepareCaseOpening: pure domain preparation",
+    "computeDueAt: internal SLA calculation",
+    "openPreparedCase: storage transaction",
+    "getOpeningReceipt: storage lookup",
+    "0007_case_openings.sql: migration"
+  ],
+  "deniedDirectTools": [
+    {
+      "id": "clientes_handoff_propose",
+      "requires": "authenticated /v1/clientes/handoffs and handoff.manage"
+    },
+    {
+      "id": "clientes_integration_health",
+      "requires": "operator-nominated connection and integrations.read"
+    },
+    {
+      "id": "clientes_lead_capture",
+      "requires": "authenticated /v1/clientes/leads and leads.capture"
+    },
+    {
+      "id": "clientes_pipeline_snapshot",
+      "requires": "authenticated /v1/clientes/opportunities and corresponding read authorization"
+    }
+  ]
+}
