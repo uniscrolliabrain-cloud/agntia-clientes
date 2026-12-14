@@ -10,7 +10,8 @@
     "./bridge/host": "./dist/src/bridge/host.js",
     "./sdk": "./dist/src/sdk/client.js",
     "./case-opening": "./dist/src/service/case-opening.js",
-    "./storage/pg": "./dist/src/storage/pg.js"
+    "./storage/pg": "./dist/src/storage/pg.js",
+    "./capability-package": "./dist/src/sdk/capability-package.js"
   },
   "files": [
     "dist",
