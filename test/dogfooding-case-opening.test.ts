@@ -1,0 +1,62 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { CaseOpeningService, type AuthorizedOpeningSource, type DurableOpeningStore } from "../src/service/case-opening.ts";
+import { createClientesCapabilityPackage, CLIENTES_CASE_OPEN, CLIENTES_CASE_PREPARE, CLIENTES_CASE_RECONCILE, CLIENTES_CASE_READ } from "../src/sdk/capability-package.ts";
+import { DEFAULT_SLA_POLICY, addBusinessMinutes } from "../src/domain/sla.ts";
+import type { CaseOpeningReceipt } from "../src/storage/pg.ts";
+
+const principal={tenantId:"tenant_a",actorId:"actor_a",idempotencyKey:"claim_fixture",signal:new AbortController().signal};
+const eventId="event_fixture";
+function fixture(){
+  let writes=0, deny=false, loseAck=false;
+  let saved:CaseOpeningReceipt|null=null;
+  const source:AuthorizedOpeningSource={resolve:async(p,id,purpose)=>{
+    if(deny || p.tenantId!==principal.tenantId || id!==eventId)return null;
+    return {context:{tenantId:p.tenantId,actorId:p.actorId,authorizedEventId:id,customerRevision:"rev_1",sla:DEFAULT_SLA_POLICY},
+      input:{customer:{tenantId:p.tenantId,contactId:"contact_1",organizationId:null,revision:"rev_1"},
+        event:{tenantId:p.tenantId,id,contactId:"contact_1",actorId:p.actorId,occurredAt:"2026-12-14T09:00:00.000Z",correlationId:"corr_1",category:"support",priority:"normal"},
+        resolution:{expectedOutcome:"Answer",verificationSources:[],allowedActions:[],protectedState:[],acceptanceCriteria:"Verified",expiresAt:"2027-01-01T00:00:00.000Z",kind:"informational"}}};
+  }};
+  const store:DurableOpeningStore={kind:"postgres",openPreparedCase:async(tenantId,input)=>{
+    writes++;
+    saved??={tenantId,caseId:input.case.id,eventId:input.eventId,inputDigest:input.inputDigest,actorId:input.actorId,correlationId:input.correlationId,outcome:"confirmed",initialState:"new",version:0};
+    if(loseAck)throw Error("simulated lost ACK");
+    return saved;
+  },getOpeningReceipt:async()=>saved};
+  const read={resolve:async()=>({tenantId:principal.tenantId,actorId:principal.actorId,current:async()=>!deny,
+    readCase:async(id:string)=>({tenantId:principal.tenantId,id,state:"new"})})};
+  const pkg=createClientesCapabilityPackage(read,new CaseOpeningService(source,store));
+  return {pkg,read,writes:()=>writes,deny:()=>{deny=true;},loseAck:()=>{loseAck=true;}};
+}
+test("C8 manifest matches executors, unmounted service exposes only read",()=>{
+  const {pkg,read}=fixture();
+  assert.deepEqual(pkg.manifest.capabilities.map(c=>c.id).sort(),Object.keys(pkg.executors).sort());
+  assert.deepEqual(Object.keys(createClientesCapabilityPackage(read).executors),[CLIENTES_CASE_READ]);
+});
+test("preview is read only; denied opening never reaches store",async()=>{
+  const f=fixture();
+  const result=await f.pkg.executors[CLIENTES_CASE_PREPARE]!({eventId},principal);
+  assert.equal(result.outcome,"confirmed");assert.equal(f.writes(),0);
+  f.deny();
+  await assert.rejects(f.pkg.executors[CLIENTES_CASE_OPEN]!({eventId},principal));
+  assert.equal(f.writes(),0);
+});
+test("lost ACK reports unknown; reconcile does not dispatch again",async()=>{
+  const f=fixture();f.loseAck();
+  const result=await f.pkg.executors[CLIENTES_CASE_OPEN]!({eventId},principal);
+  assert.equal(result.outcome,"unknown");assert.equal(result.externalRef,undefined);
+  const reconciled=await f.pkg.executors[CLIENTES_CASE_RECONCILE]!({eventId},principal);
+  assert.equal(reconciled.outcome,"confirmed");assert.ok(reconciled.output);assert.equal(f.writes(),1);
+});
+test("cross tenant and client-supplied identity denied before write",async()=>{
+  const f=fixture();
+  await assert.rejects(f.pkg.executors[CLIENTES_CASE_OPEN]!({eventId},{...principal,tenantId:"tenant_b"}));
+  await assert.rejects(f.pkg.executors[CLIENTES_CASE_OPEN]!({eventId,tenantId:"tenant_a"},principal));
+  assert.equal(f.writes(),0);
+});
+test("SLA exact minute, closing boundary, next workday and partial minute",()=>{
+  const calendar={...DEFAULT_SLA_POLICY.calendar,timeZone:"UTC"};
+  assert.equal(addBusinessMinutes(calendar,"2026-12-14T16:59:00.000Z",1),"2026-12-14T17:00:00.000Z");
+  assert.equal(addBusinessMinutes(calendar,"2026-12-14T08:59:00.000Z",1),"2026-12-14T09:01:00.000Z");
+  assert.equal(addBusinessMinutes(calendar,"2026-12-14T16:59:30.000Z",1),"2026-12-15T09:00:30.000Z");
+});
