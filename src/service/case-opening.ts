@@ -18,6 +18,14 @@ export interface AuthorizedOpeningSource {
   resolve(principal:OpeningPrincipal,eventId:string,purpose:"prepare"|"open"|"reconcile"):Promise<{
     context:CaseOpeningContext; input:unknown;
   }|null>;
+  /** Optional host-owned historical authorization. Resolve the ORIGINAL
+   * admitted event/digest, with current read permission, never from model input
+   * or from mutable customer/SLA data. No write permission is implied. */
+  resolveReceiptBinding?(principal:OpeningPrincipal,eventId:string):Promise<HistoricalOpeningBinding|null>;
+}
+export interface HistoricalOpeningBinding {
+  tenantId:string; actorId:string; eventId:string; caseId:string;
+  correlationId:string; inputDigest:string;
 }
 export interface DurableOpeningStore {
   readonly kind:"postgres";
@@ -25,14 +33,19 @@ export interface DurableOpeningStore {
   getOpeningReceipt(tenantId:string,eventId:string):Promise<CaseOpeningReceipt|null>;
 }
 const eventRef=z.string().regex(/^[A-Za-z0-9_:-]{3,200}$/);
+const historicalBinding=z.strictObject({tenantId:z.string().min(1),actorId:z.string().min(1),eventId:eventRef,
+  caseId:z.string().regex(/^case_[a-f0-9]{32}$/),correlationId:eventRef,inputDigest:z.string().regex(/^[a-f0-9]{64}$/)});
+function assertPrincipal(principal:OpeningPrincipal,eventId:string){
+  eventRef.parse(eventId);
+  if(!principal.tenantId || !principal.actorId || !principal.idempotencyKey.trim())
+    throw forbidden("Contexto de ejecución incompleto");
+  principal.signal.throwIfAborted();
+}
 export class CaseOpeningService {
   constructor(private readonly source:AuthorizedOpeningSource,private readonly store:DurableOpeningStore) {}
   private async resolve(principal:OpeningPrincipal,eventId:string,purpose:"prepare"|"open"|"reconcile") {
-    eventRef.parse(eventId);
-    if(!principal.tenantId || !principal.actorId || !principal.idempotencyKey.trim())
-      throw forbidden("Contexto de ejecución incompleto");
+    assertPrincipal(principal,eventId);
     if(this.store.kind!=="postgres") throw notConfigured("Apertura requiere almacenamiento durable");
-    principal.signal.throwIfAborted();
     const resolved=await this.source.resolve(principal,eventId,purpose);
     if(!resolved || resolved.context.tenantId!==principal.tenantId ||
        resolved.context.actorId!==principal.actorId || resolved.context.authorizedEventId!==eventId)
@@ -62,13 +75,37 @@ export class CaseOpeningService {
     }
   }
   async reconcile(principal:OpeningPrincipal,eventId:string):Promise<CaseOpeningReceipt|null> {
-    const prepared=await this.resolve(principal,eventId,"reconcile");
+    assertPrincipal(principal,eventId);
+    if(this.store.kind!=="postgres") throw notConfigured("Apertura requiere almacenamiento durable");
+    // Authorization is checked before looking up the ledger. A negative answer
+    // from a mounted historical resolver MUST NOT fall back to mutable data.
+    let binding:HistoricalOpeningBinding;
+    if(this.source.resolveReceiptBinding){
+      const raw=await this.source.resolveReceiptBinding(principal,eventId);
+      if(!raw)throw forbidden("Evento histórico no autorizado");
+      binding=historicalBinding.parse(raw);
+    }else{
+      const prepared=await this.resolve(principal,eventId,"reconcile");
+      binding={tenantId:prepared.case.tenantId,actorId:prepared.actorId,eventId:prepared.eventId,
+        caseId:prepared.case.id,correlationId:prepared.correlationId,inputDigest:prepared.inputDigest};
+    }
+    if(binding.tenantId!==principal.tenantId || binding.actorId!==principal.actorId || binding.eventId!==eventId)
+      throw forbidden("Vinculación histórica incompatible");
+    principal.signal.throwIfAborted();
     const receipt=await this.store.getOpeningReceipt(principal.tenantId,eventId);
-    if(receipt && (receipt.tenantId!==principal.tenantId || receipt.eventId!==eventId ||
-      receipt.caseId!==prepared.case.id || receipt.inputDigest!==prepared.inputDigest ||
-      receipt.actorId!==principal.actorId || receipt.correlationId!==prepared.correlationId ||
+    if(receipt && (receipt.tenantId!==binding.tenantId || receipt.eventId!==binding.eventId ||
+      receipt.caseId!==binding.caseId || receipt.inputDigest!==binding.inputDigest ||
+      receipt.actorId!==binding.actorId || receipt.correlationId!==binding.correlationId ||
       receipt.outcome!=="confirmed" || receipt.initialState!=="new" || receipt.version!==0))
       throw forbidden("Receipt incompatible con contexto autorizado");
+    // Reauthorize historical reads after I/O: revoked grants cannot expose
+    // historical data. No fallback if the host denies or changes the binding.
+    if(this.source.resolveReceiptBinding){
+      const current=await this.source.resolveReceiptBinding(principal,eventId);
+      const parsed=historicalBinding.safeParse(current);
+      if(!parsed.success || Object.keys(binding).some(key=>binding[key as keyof HistoricalOpeningBinding]!==parsed.data[key as keyof HistoricalOpeningBinding]))
+        throw forbidden("Autorización histórica modificada");
+    }
     principal.signal.throwIfAborted();
     return receipt;
   }
