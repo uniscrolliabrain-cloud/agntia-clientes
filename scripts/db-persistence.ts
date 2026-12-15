@@ -25,9 +25,9 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { PgStore, PgCaseRepository } from "../src/storage/pg.ts";
-import { CaseOpeningService, type AuthorizedOpeningSource } from "../src/service/case-opening.ts";
+import { type AuthorizedOpeningSource } from "../src/service/case-opening.ts";
 import { DEFAULT_SLA_POLICY } from "../src/domain/sla.ts";
-import { createClientesCapabilityPackage, CLIENTES_CASE_OPEN, CLIENTES_CASE_RECONCILE, CLIENTES_CASE_PREPARE } from "../src/sdk/capability-package.ts";
+import { createClientesPgCapabilityPackage, CLIENTES_CASE_READ, CLIENTES_CASE_OPEN, CLIENTES_CASE_RECONCILE, CLIENTES_CASE_PREPARE } from "../src/sdk/capability-package.ts";
 import assert from "node:assert/strict";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -76,9 +76,9 @@ function openingFixture(store:PgStore){
         event:{tenantId:p.tenantId,id:eventId,contactId:OPEN_CONTACT,actorId:p.actorId,occurredAt:"2026-12-14T09:00:00.000Z",correlationId:"corr_persist",category:"support",priority:"normal"},
         resolution:{expectedOutcome:"Answer",verificationSources:[],allowedActions:[],protectedState:[],acceptanceCriteria:"Verified",expiresAt:"2027-01-01T00:00:00.000Z",kind:"informational"}}};
   }};
-  const read={resolve:async()=>{throw Error("read not used in this fixture");}};
+  const authority={authorizeCaseRead:async(p:Parameters<AuthorizedOpeningSource["resolve"]>[0],id:string)=>p.tenantId===TENANT_A&&p.actorId==="actor_persist"&&id.startsWith("case_"),opening:source};
   const ctx=(tenantId:string)=>({tenantId,actorId:"actor_persist",idempotencyKey:"claim_persist",signal:new AbortController().signal});
-  return {repo,ctx,pkg:createClientesCapabilityPackage(read,new CaseOpeningService(source,repo))};
+  return {repo,ctx,pkg:createClientesPgCapabilityPackage(store,authority)};
 }
 interface WriterReport {
   phase: "writer";
@@ -212,6 +212,9 @@ async function readPhase(port: number): Promise<void> {
     const receipt=await opening.repo.getOpeningReceipt(TENANT_A,OPEN_EVENT);
     assert.ok(receipt);
     assert.deepEqual(recovered.output,receipt);
+    const read=await opening.pkg.executors[CLIENTES_CASE_READ]!({caseId:receipt.caseId},ctx);
+    assert.deepEqual(read.output,{tenantId:TENANT_A,id:receipt.caseId,state:"new"});
+    await assert.rejects(opening.pkg.executors[CLIENTES_CASE_READ]!({caseId:receipt.caseId},opening.ctx(TENANT_B)),/CLIENTES_ACCESS_DENIED/);
     const replayOpening=await opening.pkg.executors[CLIENTES_CASE_OPEN]!(input,ctx);
     assert.deepEqual(replayOpening.output,receipt);
     const openingAudit=await store.withTenant(TENANT_A,tx=>tx.listAuditByPayloadRef("case:"+receipt.caseId));
