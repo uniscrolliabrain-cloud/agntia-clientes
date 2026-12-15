@@ -8,10 +8,11 @@ import type { CaseOpeningReceipt } from "../src/storage/pg.ts";
 const principal={tenantId:"tenant_a",actorId:"actor_a",idempotencyKey:"claim_fixture",signal:new AbortController().signal};
 const eventId="event_fixture";
 function fixture(){
-  let writes=0, deny=false, loseAck=false;
+  let writes=0, deny=false, loseAck=false, revokeBeforeDispatch=false, openChecks=0;
   let saved:CaseOpeningReceipt|null=null;
   const source:AuthorizedOpeningSource={resolve:async(p,id,purpose)=>{
-    if(deny || p.tenantId!==principal.tenantId || id!==eventId)return null;
+    if(purpose==="open")openChecks++;
+    if(deny || (revokeBeforeDispatch&&purpose==="open"&&openChecks>1) || p.tenantId!==principal.tenantId || id!==eventId)return null;
     return {context:{tenantId:p.tenantId,actorId:p.actorId,authorizedEventId:id,customerRevision:"rev_1",sla:DEFAULT_SLA_POLICY},
       input:{customer:{tenantId:p.tenantId,contactId:"contact_01",organizationId:null,revision:"rev_1"},
         event:{tenantId:p.tenantId,id,contactId:"contact_01",actorId:p.actorId,occurredAt:"2026-12-14T09:00:00.000Z",correlationId:"corr_1",category:"support",priority:"normal"},
@@ -26,7 +27,7 @@ function fixture(){
   const read={resolve:async()=>({tenantId:principal.tenantId,actorId:principal.actorId,current:async()=>!deny,
     readCase:async(id:string)=>({tenantId:principal.tenantId,id,state:"new"})})};
   const pkg=createClientesCapabilityPackage(read,new CaseOpeningService(source,store));
-  return {pkg,read,writes:()=>writes,deny:()=>{deny=true;},loseAck:()=>{loseAck=true;}};
+  return {pkg,read,writes:()=>writes,deny:()=>{deny=true;},loseAck:()=>{loseAck=true;},revokeBeforeDispatch:()=>{revokeBeforeDispatch=true;}};
 }
 test("C8 manifest matches executors, unmounted service exposes only read",()=>{
   const {pkg,read}=fixture();
@@ -87,4 +88,20 @@ test("historical receipt survives changed source and respects revocation",async(
   mode="allowed";reads=0;
   await assert.rejects(service.reconcile({...principal,tenantId:"tenant_b"},eventId));
   assert.equal(reads,0);
+});
+
+test("revoked admission before dispatch cannot write",async()=>{
+  const f=fixture();f.revokeBeforeDispatch();
+  await assert.rejects(f.pkg.executors[CLIENTES_CASE_OPEN]!({eventId},principal));
+  assert.equal(f.writes(),0);
+});
+test("immutable package and malformed principal fail closed",async()=>{
+  const f=fixture();
+  assert.ok(Object.isFrozen(f.pkg.manifest.capabilities));
+  assert.ok(Object.isFrozen(f.pkg.manifest.capabilities[0]!.inputs));
+  assert.ok(Object.isFrozen(f.pkg.executors));
+  const run=f.pkg.executors[CLIENTES_CASE_OPEN]!;
+  for(const ctx of [{...principal,tenantId:" "},{...principal,actorId:" "},{...principal,signal:AbortSignal.abort()}])
+    await assert.rejects(run({eventId},ctx));
+  assert.equal(f.writes(),0);
 });
