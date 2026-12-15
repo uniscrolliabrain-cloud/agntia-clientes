@@ -66,7 +66,9 @@ export class CaseOpeningService {
     const receipt=await this.store.getOpeningReceipt(principal.tenantId,eventId);
     if(receipt && (receipt.tenantId!==principal.tenantId || receipt.eventId!==eventId ||
       receipt.caseId!==prepared.case.id || receipt.inputDigest!==prepared.inputDigest ||
-      receipt.actorId!==principal.actorId)) throw forbidden("Receipt incompatible con contexto autorizado");
+      receipt.actorId!==principal.actorId || receipt.correlationId!==prepared.correlationId ||
+      receipt.outcome!=="confirmed" || receipt.initialState!=="new" || receipt.version!==0))
+      throw forbidden("Receipt incompatible con contexto autorizado");
     principal.signal.throwIfAborted();
     return receipt;
   }
