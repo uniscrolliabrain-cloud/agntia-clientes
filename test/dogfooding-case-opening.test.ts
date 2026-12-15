@@ -13,8 +13,8 @@ function fixture(){
   const source:AuthorizedOpeningSource={resolve:async(p,id,purpose)=>{
     if(deny || p.tenantId!==principal.tenantId || id!==eventId)return null;
     return {context:{tenantId:p.tenantId,actorId:p.actorId,authorizedEventId:id,customerRevision:"rev_1",sla:DEFAULT_SLA_POLICY},
-      input:{customer:{tenantId:p.tenantId,contactId:"contact_1",organizationId:null,revision:"rev_1"},
-        event:{tenantId:p.tenantId,id,contactId:"contact_1",actorId:p.actorId,occurredAt:"2026-12-14T09:00:00.000Z",correlationId:"corr_1",category:"support",priority:"normal"},
+      input:{customer:{tenantId:p.tenantId,contactId:"contact_01",organizationId:null,revision:"rev_1"},
+        event:{tenantId:p.tenantId,id,contactId:"contact_01",actorId:p.actorId,occurredAt:"2026-12-14T09:00:00.000Z",correlationId:"corr_1",category:"support",priority:"normal"},
         resolution:{expectedOutcome:"Answer",verificationSources:[],allowedActions:[],protectedState:[],acceptanceCriteria:"Verified",expiresAt:"2027-01-01T00:00:00.000Z",kind:"informational"}}};
   }};
   const store:DurableOpeningStore={kind:"postgres",openPreparedCase:async(tenantId,input)=>{
