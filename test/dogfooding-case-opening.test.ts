@@ -60,3 +60,31 @@ test("SLA exact minute, closing boundary, next workday and partial minute",()=>{
   assert.equal(addBusinessMinutes(calendar,"2026-12-14T08:59:00.000Z",1),"2026-12-14T09:01:00.000Z");
   assert.equal(addBusinessMinutes(calendar,"2026-12-14T16:59:30.000Z",1),"2026-12-15T09:00:30.000Z");
 });
+
+test("historical receipt survives changed source and respects revocation",async()=>{
+  const receipt:CaseOpeningReceipt={tenantId:principal.tenantId,actorId:principal.actorId,eventId,
+    caseId:"case_"+"a".repeat(32),correlationId:"corr_1",inputDigest:"b".repeat(64),
+    outcome:"confirmed",initialState:"new",version:0};
+  const {outcome,initialState,version,...binding}=receipt;
+  let mode:"allowed"|"denied"|"revoked"="allowed",reads=0,legacy=0;
+  const source:AuthorizedOpeningSource={
+    resolve:async()=>{legacy++;throw Error("mutable source no longer available");},
+    resolveReceiptBinding:async()=>mode==="denied"||(mode==="revoked"&&reads>0)?null:binding,
+  };
+  const store:DurableOpeningStore={kind:"postgres",
+    openPreparedCase:async()=>{throw Error("unexpected write");},
+    getOpeningReceipt:async()=>{reads++;return receipt;}};
+  const service=new CaseOpeningService(source,store);
+  assert.deepEqual(await service.reconcile(principal,eventId),receipt);
+  assert.equal(legacy,0);
+  mode="denied";reads=0;
+  await assert.rejects(service.reconcile(principal,eventId));
+  assert.equal(reads,0);
+  mode="revoked";
+  await assert.rejects(service.reconcile(principal,eventId));
+  assert.equal(reads,1);
+  assert.equal(legacy,0);
+  mode="allowed";reads=0;
+  await assert.rejects(service.reconcile({...principal,tenantId:"tenant_b"},eventId));
+  assert.equal(reads,0);
+});
