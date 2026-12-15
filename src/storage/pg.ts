@@ -9,7 +9,8 @@ import type { AcquisitionSnapshot } from "../domain/acquisition.ts";
 import { emptySnapshot } from "./acquisition.ts";
 import type { AcquisitionRepository } from "./acquisition.ts";
 import type { OnboardingPlan } from "../domain/onboarding.ts";
-import { conflict } from "../lib/errors.ts";
+import { conflict, forbidden } from "../lib/errors.ts";
+import type { PreparedCaseOpening } from "../domain/case-opening.ts";
 import type { AuditEntry } from "./memory.ts";
 import type { CaseRepository, SeedContactRef } from "./cases.ts";
 import type {
@@ -40,6 +41,11 @@ export interface CaseRow {
   priority: CasePriority;
   state: string;
   version: number;
+}
+
+export interface CaseOpeningReceipt {
+  tenantId:string; caseId:string; eventId:string; inputDigest:string;
+  actorId:string; correlationId:string; outcome:"confirmed"; initialState:"new"; version:0;
 }
 
 export interface ContactRow {
@@ -89,8 +95,8 @@ export class TenantTx {
    * verdad del DTO; las columnas proyectadas sirven para índices y para el CAS.
    * `on conflict do nothing` mantiene la semilla idempotente sin pisar estado.
    */
-  async insertCaseDocument(caseDto: CaseDto): Promise<void> {
-    await this.#client.query(
+  async insertCaseDocument(caseDto: CaseDto): Promise<boolean> {
+    const result = await this.#client.query(
       `insert into cases (tenant_id, id, organization_id, contact_id, category, priority,
          state, assigned_to, assigned_by, version, sla_policy_id, sla_policy_version,
          resolution_contract, due_at, created_at, updated_at, document)
@@ -116,6 +122,62 @@ export class TenantTx {
         JSON.stringify(caseDto),
       ],
     );
+    return result.rowCount === 1;
+  }
+
+  /** Atomic case creation + immutable receipt. The deferred FK is checked at commit. */
+  async openPreparedCase(input: PreparedCaseOpening): Promise<CaseOpeningReceipt> {
+    if (input.case.tenantId !== this.tenantId) throw forbidden("Tenant del caso incompatible");
+    if (input.case.state !== "new" || input.case.version !== 0 ||
+        input.case.assignedTo !== null || input.case.assignedBy !== null)
+      throw conflict("Estado inicial de caso inválido");
+    // Contact references must already be provisioned by the authorized host.
+    if (!await this.getContact(input.case.contactId)) throw conflict("Referencia de contacto no provisionada");
+    const receipt: CaseOpeningReceipt = {
+      tenantId: this.tenantId, caseId: input.case.id, eventId: input.eventId,
+      inputDigest: input.inputDigest, actorId: input.actorId,
+      correlationId: input.correlationId, outcome: "confirmed",
+      initialState: "new", version: 0,
+    };
+    const claim = await this.#client.query(
+      `insert into case_openings (tenant_id,event_id,case_id,input_digest,actor_id,correlation_id,receipt)
+       values ($1,$2,$3,$4,$5,$6,$7)
+       on conflict (tenant_id,event_id) do nothing returning case_id`,
+      [this.tenantId,input.eventId,input.case.id,input.inputDigest,input.actorId,input.correlationId,JSON.stringify(receipt)],
+    );
+    if (claim.rowCount === 0) {
+      const existing = await this.getOpeningReceipt(input.eventId);
+      if (!existing || existing.inputDigest !== input.inputDigest || existing.caseId !== input.case.id ||
+          existing.actorId !== input.actorId || existing.correlationId !== input.correlationId)
+        throw conflict("Evento reutilizado con datos distintos");
+      return existing;
+    }
+    if (!await this.insertCaseDocument(input.case)) throw conflict("Identificador de caso ya ocupado");
+    await this.appendAudit({id:"opening:"+input.case.id,actorId:input.actorId,
+      capability:"clientes.case.open",operationId:input.eventId,correlationId:input.correlationId,
+      outcome:"confirmed",payloadRef:"case:"+input.case.id});
+    return receipt;
+  }
+
+  async getOpeningReceipt(eventId:string):Promise<CaseOpeningReceipt|null> {
+    const result=await this.#client.query<{receipt:CaseOpeningReceipt;tenant_id:string;event_id:string;case_id:string;input_digest:string;actor_id:string;correlation_id:string;has_case:boolean;has_audit:boolean}>(
+      `select o.receipt,o.tenant_id,o.event_id,o.case_id,o.input_digest,o.actor_id,o.correlation_id,
+        exists(select 1 from cases c where c.tenant_id=o.tenant_id and c.id=o.case_id) as has_case,
+        exists(select 1 from audit_log a where a.tenant_id=o.tenant_id and a.id='opening:'||o.case_id
+          and a.actor_id=o.actor_id and a.operation_id=o.event_id and a.correlation_id=o.correlation_id
+          and a.capability='clientes.case.open' and a.outcome='confirmed' and a.payload_ref='case:'||o.case_id) as has_audit
+       from case_openings o where o.tenant_id=$1 and o.event_id=$2`,[this.tenantId,eventId]);
+    const row=result.rows[0];
+    if(!row)return null;
+    const receipt=row.receipt;
+    if(!receipt || row.tenant_id!==this.tenantId || row.event_id!==eventId ||
+      receipt.tenantId!==row.tenant_id || receipt.eventId!==row.event_id ||
+      receipt.caseId!==row.case_id || receipt.inputDigest!==row.input_digest ||
+      receipt.actorId!==row.actor_id || receipt.correlationId!==row.correlation_id ||
+      receipt.outcome!=="confirmed" || receipt.initialState!=="new" || receipt.version!==0 ||
+      !row.has_case || !row.has_audit)
+      throw conflict("Evidencia durable de apertura incompatible");
+    return receipt;
   }
 
   async getCaseDocument(id: string): Promise<CaseDto | null> {
@@ -697,6 +759,14 @@ export class PgCaseRepository implements CaseRepository {
 
   async save(tenantId: string, next: CaseDto, expectedVersion: number): Promise<boolean> {
     return this.#store.withTenant(tenantId, (tx) => tx.replaceCaseDocument(next, expectedVersion));
+  }
+
+  async openPreparedCase(tenantId:string,input:PreparedCaseOpening):Promise<CaseOpeningReceipt> {
+    return this.#store.withTenant(tenantId,tx=>tx.openPreparedCase(input));
+  }
+
+  async getOpeningReceipt(tenantId:string,eventId:string):Promise<CaseOpeningReceipt|null> {
+    return this.#store.withTenant(tenantId,tx=>tx.getOpeningReceipt(eventId));
   }
 
   async seed(

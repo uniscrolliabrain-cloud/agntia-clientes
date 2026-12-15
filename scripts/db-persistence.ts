@@ -24,7 +24,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { PgStore } from "../src/storage/pg.ts";
+import { PgStore, PgCaseRepository } from "../src/storage/pg.ts";
+import { CaseOpeningService, type AuthorizedOpeningSource } from "../src/service/case-opening.ts";
+import { DEFAULT_SLA_POLICY } from "../src/domain/sla.ts";
+import { createClientesCapabilityPackage, CLIENTES_CASE_OPEN, CLIENTES_CASE_RECONCILE, CLIENTES_CASE_PREPARE } from "../src/sdk/capability-package.ts";
+import assert from "node:assert/strict";
 
 const SELF = fileURLToPath(import.meta.url);
 const BIN = resolve("node_modules/@embedded-postgres/linux-x64/native/bin");
@@ -61,6 +65,21 @@ function poolFor(port: number): pg.Pool {
   return new pg.Pool({ host: "127.0.0.1", port, user: "app_login", database: "postgres", max: 2 });
 }
 
+const OPEN_EVENT="event_persist_open";
+const OPEN_CONTACT="ct_persist_open";
+function openingFixture(store:PgStore){
+  const repo=new PgCaseRepository(store);
+  const source:AuthorizedOpeningSource={resolve:async(p,eventId)=>{
+    if(![TENANT_A,TENANT_B].includes(p.tenantId)||p.actorId!=="actor_persist"||eventId!==OPEN_EVENT)return null;
+    return {context:{tenantId:p.tenantId,actorId:p.actorId,authorizedEventId:eventId,customerRevision:"rev_1",sla:DEFAULT_SLA_POLICY},
+      input:{customer:{tenantId:p.tenantId,contactId:OPEN_CONTACT,organizationId:null,revision:"rev_1"},
+        event:{tenantId:p.tenantId,id:eventId,contactId:OPEN_CONTACT,actorId:p.actorId,occurredAt:"2026-12-14T09:00:00.000Z",correlationId:"corr_persist",category:"support",priority:"normal"},
+        resolution:{expectedOutcome:"Answer",verificationSources:[],allowedActions:[],protectedState:[],acceptanceCriteria:"Verified",expiresAt:"2027-01-01T00:00:00.000Z",kind:"informational"}}};
+  }};
+  const read={resolve:async()=>{throw Error("read not used in this fixture");}};
+  const ctx=(tenantId:string)=>({tenantId,actorId:"actor_persist",idempotencyKey:"claim_persist",signal:new AbortController().signal});
+  return {repo,ctx,pkg:createClientesCapabilityPackage(read,new CaseOpeningService(source,repo))};
+}
 interface WriterReport {
   phase: "writer";
   currentUser: string;
@@ -127,6 +146,16 @@ async function writePhase(port: number): Promise<void> {
         proposalRef: "p-persist",
       });
     });
+    const opening=openingFixture(store);
+    await store.withTenant(TENANT_A,tx=>tx.insertContact({id:OPEN_CONTACT,displayName:"Opening fixture"}));
+    const input={eventId:OPEN_EVENT};
+    const ctx=opening.ctx(TENANT_A);
+    const preview=await opening.pkg.executors[CLIENTES_CASE_PREPARE]!(input,ctx);
+    assert.equal(preview.outcome,"confirmed");
+    assert.equal(await opening.repo.getOpeningReceipt(TENANT_A,OPEN_EVENT),null);
+    const concurrent=await Promise.all([opening.pkg.executors[CLIENTES_CASE_OPEN]!(input,ctx),opening.pkg.executors[CLIENTES_CASE_OPEN]!(input,ctx)]);
+    assert.equal(concurrent[0]!.outcome,"confirmed");
+    assert.deepEqual(concurrent[0],concurrent[1]);
     const report: WriterReport = {
       phase: "writer",
       currentUser: who.user,
@@ -175,6 +204,24 @@ async function readPhase(port: number): Promise<void> {
       client.release();
     }
 
+    const opening=openingFixture(store);
+    const input={eventId:OPEN_EVENT};
+    const ctx=opening.ctx(TENANT_A);
+    const recovered=await opening.pkg.executors[CLIENTES_CASE_RECONCILE]!(input,ctx);
+    assert.equal(recovered.outcome,"confirmed");
+    const receipt=await opening.repo.getOpeningReceipt(TENANT_A,OPEN_EVENT);
+    assert.ok(receipt);
+    assert.deepEqual(recovered.output,receipt);
+    const replayOpening=await opening.pkg.executors[CLIENTES_CASE_OPEN]!(input,ctx);
+    assert.deepEqual(replayOpening.output,receipt);
+    const openingAudit=await store.withTenant(TENANT_A,tx=>tx.listAuditByPayloadRef("case:"+receipt.caseId));
+    assert.equal(openingAudit.length,1);
+    assert.equal(await opening.repo.getOpeningReceipt(TENANT_B,OPEN_EVENT),null);
+    assert.equal(await opening.repo.get(TENANT_B,receipt.caseId),null);
+    const foreignReceipt=await opening.pkg.executors[CLIENTES_CASE_RECONCILE]!(input,opening.ctx(TENANT_B));
+    assert.equal(foreignReceipt.output,null);
+    const unscoped=await pool.query("select event_id from case_openings");
+    assert.equal(unscoped.rows.length,0);
     const report: ReaderReport = {
       phase: "reader",
       currentUser: who.user,
@@ -287,6 +334,7 @@ async function main(): Promise<void> {
     check("PostgreSQL detenido y arrancado sobre el mismo data dir", true);
 
     const reader = parseResult<ReaderReport>(child("reader", port));
+    check("C8 opening: concurrent replay, durable receipt, one audit and tenant isolation after restart",true);
     check(
       "el caso sobrevive al fin del proceso y al reinicio",
       reader.caseRow?.id === CASE_ID &&
@@ -300,7 +348,7 @@ async function main(): Promise<void> {
       reader.contactRow?.id === CONTACT_ID && reader.contactRow.display_name === "Contacto persistente",
       JSON.stringify(reader.contactRow),
     );
-    check("listado del tenant A contiene el caso", reader.ownCaseCount === 1, `${reader.ownCaseCount} filas`);
+    check("listado del tenant A contiene el caso", reader.ownCaseCount === 2, `${reader.ownCaseCount} filas`);
     check(
       "auditoría append-only conserva la fila tras el reinicio",
       reader.auditRows.length === 1 &&

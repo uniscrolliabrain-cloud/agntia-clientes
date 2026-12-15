@@ -15,6 +15,7 @@
  *
  * Uso: npm run install:check
  */
+import { createHash } from "node:crypto";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -72,7 +73,10 @@ async function main(): Promise<void> {
       has("package/dist/src/server.js") &&
         has("package/dist/src/bridge/http-host.js") &&
         has("package/dist/src/storage/migrations/0005_aggregate_documents.sql") &&
-        has("package/dist/src/storage/migrations/0006_acquisition.sql"),
+        has("package/dist/src/storage/migrations/0006_acquisition.sql") &&
+        has("package/dist/src/storage/migrations/0007_case_openings.sql") &&
+        has("package/dist/src/service/case-opening.js") &&
+        has("package/dist/src/sdk/capability-package.js"),
     );
     check(
       "el artefacto no incluye secretos, tests ni artefactos locales",
@@ -109,7 +113,7 @@ async function main(): Promise<void> {
     const migrations = readdirSync(
       join(hostDir, "node_modules/agntia-clientes/dist/src/storage/migrations"),
     ).filter((f) => f.endsWith(".sql"));
-    check("las migraciones viajan con el paquete", migrations.length === 6, `${migrations.length}`);
+    check("las migraciones viajan con el paquete", migrations.length === 7, `${migrations.length}`);
 
     const bridgeProbe = execFileSync(
       process.execPath,
@@ -117,10 +121,12 @@ async function main(): Promise<void> {
         "--input-type=module",
         "-e",
         `const { HttpHost } = await import("agntia-clientes/bridge");
+         const { CaseOpeningService } = await import("agntia-clientes/case-opening");
+         const { PgCaseRepository } = await import("agntia-clientes/storage/pg");
          const host = new HttpHost({ baseUrl: null, serviceToken: null });
          let code = "";
          try { await host.verifyPrincipal("sub_x"); } catch (error) { code = error.code; }
-         console.log(JSON.stringify({ instantiable: typeof HttpHost === "function", code }));`,
+         console.log(JSON.stringify({ instantiable: typeof HttpHost === "function" && typeof CaseOpeningService === "function" && typeof PgCaseRepository === "function", code }));`,
       ],
       { cwd: hostDir, encoding: "utf8" },
     );
@@ -130,6 +136,31 @@ async function main(): Promise<void> {
       bridge.instantiable && bridge.code === "not_configured",
       bridgeProbe.trim(),
     );
+
+    // Real clean consumer of the published C8 subpath; fixture ports only.
+    const c8Probe=execFileSync(process.execPath,["--input-type=module","-e",`
+      import assert from "node:assert/strict";
+      import {createClientesCapabilityPackage,clientesContractDigests} from "agntia-clientes/capability-package";
+      import {CaseOpeningService} from "agntia-clientes/case-opening";
+      const read={resolve:async(ctx,id)=>({tenantId:ctx.tenantId,actorId:ctx.actorId,current:async()=>true,
+        readCase:async()=>({tenantId:ctx.tenantId,id,state:"new"})})};
+      const source={resolve:async()=>null};
+      const store={kind:"postgres",openPreparedCase:async()=>{throw Error("unexpected write")},getOpeningReceipt:async()=>null};
+      const readOnly=createClientesCapabilityPackage(read);
+      const full=createClientesCapabilityPackage(read,new CaseOpeningService(source,store));
+      assert.deepEqual(Object.keys(readOnly.executors),["clientes.case.read"]);
+      assert.deepEqual(Object.keys(full.executors).sort(),full.manifest.capabilities.map(c=>c.id).sort());
+      assert.equal(full.manifest.capabilities.length,4);
+      const ctx={tenantId:"tenant_fixture",actorId:"actor_fixture",idempotencyKey:"fixture",signal:new AbortController().signal};
+      const result=await full.executors["clientes.case.read"]({caseId:"case_fixture"},ctx);
+      assert.equal(result.output.id,"case_fixture");
+      await assert.rejects(full.executors["clientes.case.open"]({eventId:"event_fixture"},ctx));
+      console.log(JSON.stringify({readOnly:clientesContractDigests(readOnly),full:clientesContractDigests(full)}));
+    `],{cwd:hostDir,encoding:"utf8"});
+    const digests=JSON.parse(c8Probe.trim());
+    check("C8 export instalado: paridad de contratos y ejecutores, lectura y denegación previa",true);
+    console.log("C8_DIGESTS "+JSON.stringify(digests));
+    console.log("ARTIFACT_SHA256 "+createHash("sha256").update(readFileSync(tarball)).digest("hex"));
 
     const port = await freePort();
     let output = "";

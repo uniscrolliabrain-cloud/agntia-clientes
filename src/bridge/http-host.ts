@@ -96,14 +96,16 @@ export class HttpHost implements HostPort {
     const raw = await this.#post("/internal/host/principal", { subjectRef }, { allowNotFound: true });
     if (raw === null) return null;
     const parsed = PrincipalResponse.safeParse(raw);
-    return parsed.success ? parsed.data : null;
+    if (!parsed.success) throw new ServiceError("upstream_invalid", "El padre devolvió un principal inválido");
+    return parsed.data;
   }
 
   async requestApproval(input: { proposalRef: string; payloadHash: string }): Promise<{ approvalRef: string } | null> {
     const raw = await this.#post("/internal/host/approvals", input, { allowNotFound: true });
     if (raw === null) return null;
     const parsed = ApprovalResponse.safeParse(raw);
-    return parsed.success ? parsed.data : null;
+    if (!parsed.success) throw new ServiceError("upstream_invalid", "El padre devolvió una aprobación inválida");
+    return parsed.data;
   }
 
   async recordTask(input: {
@@ -127,7 +129,9 @@ export class HttpHost implements HostPort {
   ): Promise<{ event: NativeSystemEvent; accepted: boolean } | null> {
     const native = projectToNative(event, options);
     if (!native) return null;
-    const response = EventResponse.parse(await this.#post("/internal/host/events", { event: native }));
+    const parsed = EventResponse.safeParse(await this.#post("/internal/host/events", { event: native }));
+    if (!parsed.success) throw new ServiceError("upstream_invalid", "El padre devolvió un acuse inválido");
+    const response = parsed.data;
     return { event: native, accepted: response.accepted };
   }
 
@@ -148,7 +152,7 @@ export class HttpHost implements HostPort {
         headers: {
           "content-type": "application/json",
           authorization: `Bearer ${this.#token}`,
-          "idempotency-key": hashCanonical(payload).slice(0, 64),
+          "idempotency-key": hashCanonical({ path, payload }).slice(0, 64),
         },
         body,
         timeoutMs: this.#timeoutMs,

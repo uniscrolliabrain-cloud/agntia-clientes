@@ -34,8 +34,8 @@ const WEEKDAY_INDEX: Record<string, number> = {
   Sun: 7,
 };
 
-const STEP_MINUTES = 15;
-const MAX_STEPS = 20_000;
+const MAX_STEPS = 300_000;
+const MINUTE_MS = 60_000;
 
 export function isWorkingInstant(calendar: SlaCalendar, instant: Date): boolean {
   const parts = zonedParts(instant, calendar.timeZone);
@@ -51,16 +51,29 @@ export function isWorkingInstant(calendar: SlaCalendar, instant: Date): boolean 
  * zona IANA, de modo que los cambios de horario de verano quedan reproducibles.
  */
 export function addBusinessMinutes(calendar: SlaCalendar, from: string, minutes: number): string {
-  if (minutes < 0) throw invalid("minutos de SLA negativos");
-  if (minutes === 0) return from;
+  if (!Number.isSafeInteger(minutes) || minutes < 0) throw invalid("minutos de SLA inválidos");
+  if (!calendar.tzdataVersion || !Number.isInteger(calendar.startHour) || !Number.isInteger(calendar.endHour) ||
+      calendar.startHour < 0 || calendar.endHour > 24 || calendar.startHour >= calendar.endHour ||
+      calendar.workdays.length === 0 || calendar.workdays.some(d=>!Number.isInteger(d)||d<1||d>7))
+    throw invalid("calendario SLA inválido");
   let cursor = parseInstant(from);
-  let remaining = minutes;
+  if (minutes === 0) return from;
+  let remaining = minutes * MINUTE_MS;
   let steps = 0;
+  // Count actual elapsed milliseconds in each working minute, including the
+  // final partial minute. Test the start of the interval, not its end:
+  // 16:59–17:00 is working time, 08:59–09:00 is not.
   while (remaining > 0) {
-    cursor += STEP_MINUTES * 60_000;
-    steps += 1;
-    if (steps > MAX_STEPS) throw invalid("SLA fuera de rango de calendario");
-    if (isWorkingInstant(calendar, new Date(cursor))) remaining -= STEP_MINUTES;
+    if (++steps > MAX_STEPS) throw invalid("SLA fuera de rango de calendario");
+    const nextMinute = (Math.floor(cursor / MINUTE_MS) + 1) * MINUTE_MS;
+    const available = nextMinute - cursor;
+    if (isWorkingInstant(calendar, new Date(cursor))) {
+      const used = Math.min(available, remaining);
+      remaining -= used;
+      cursor += used;
+    } else {
+      cursor = nextMinute;
+    }
   }
   return new Date(cursor).toISOString();
 }
