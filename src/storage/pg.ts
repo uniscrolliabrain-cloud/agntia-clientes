@@ -146,15 +146,11 @@ export class TenantTx {
       [this.tenantId,input.eventId,input.case.id,input.inputDigest,input.actorId,input.correlationId,JSON.stringify(receipt)],
     );
     if (claim.rowCount === 0) {
-      const existing = await this.#client.query<{receipt:CaseOpeningReceipt;input_digest:string;case_id:string}>(
-        "select receipt,input_digest,case_id from case_openings where tenant_id=$1 and event_id=$2",
-        [this.tenantId,input.eventId],
-      );
-      const row = existing.rows[0];
-      if (!row || row.input_digest !== input.inputDigest || row.case_id !== input.case.id ||
-          row.receipt.actorId !== input.actorId || row.receipt.correlationId !== input.correlationId)
+      const existing = await this.getOpeningReceipt(input.eventId);
+      if (!existing || existing.inputDigest !== input.inputDigest || existing.caseId !== input.case.id ||
+          existing.actorId !== input.actorId || existing.correlationId !== input.correlationId)
         throw conflict("Evento reutilizado con datos distintos");
-      return row.receipt;
+      return existing;
     }
     if (!await this.insertCaseDocument(input.case)) throw conflict("Identificador de caso ya ocupado");
     await this.appendAudit({id:"opening:"+input.case.id,actorId:input.actorId,
@@ -164,9 +160,24 @@ export class TenantTx {
   }
 
   async getOpeningReceipt(eventId:string):Promise<CaseOpeningReceipt|null> {
-    const result=await this.#client.query<{receipt:CaseOpeningReceipt}>(
-      "select receipt from case_openings where tenant_id=$1 and event_id=$2",[this.tenantId,eventId]);
-    return result.rows[0]?.receipt ?? null;
+    const result=await this.#client.query<{receipt:CaseOpeningReceipt;tenant_id:string;event_id:string;case_id:string;input_digest:string;actor_id:string;correlation_id:string;has_case:boolean;has_audit:boolean}>(
+      `select o.receipt,o.tenant_id,o.event_id,o.case_id,o.input_digest,o.actor_id,o.correlation_id,
+        exists(select 1 from cases c where c.tenant_id=o.tenant_id and c.id=o.case_id) as has_case,
+        exists(select 1 from audit_log a where a.tenant_id=o.tenant_id and a.id='opening:'||o.case_id
+          and a.actor_id=o.actor_id and a.operation_id=o.event_id and a.correlation_id=o.correlation_id
+          and a.capability='clientes.case.open' and a.outcome='confirmed' and a.payload_ref='case:'||o.case_id) as has_audit
+       from case_openings o where o.tenant_id=$1 and o.event_id=$2`,[this.tenantId,eventId]);
+    const row=result.rows[0];
+    if(!row)return null;
+    const receipt=row.receipt;
+    if(!receipt || row.tenant_id!==this.tenantId || row.event_id!==eventId ||
+      receipt.tenantId!==row.tenant_id || receipt.eventId!==row.event_id ||
+      receipt.caseId!==row.case_id || receipt.inputDigest!==row.input_digest ||
+      receipt.actorId!==row.actor_id || receipt.correlationId!==row.correlation_id ||
+      receipt.outcome!=="confirmed" || receipt.initialState!=="new" || receipt.version!==0 ||
+      !row.has_case || !row.has_audit)
+      throw conflict("Evidencia durable de apertura incompatible");
+    return receipt;
   }
 
   async getCaseDocument(id: string): Promise<CaseDto | null> {
