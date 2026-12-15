@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { CaseOpeningOutcomeUnknown, type CaseOpeningService, type OpeningPrincipal } from "../service/case-opening.ts";
+import { CaseOpeningOutcomeUnknown, CaseOpeningService, type AuthorizedOpeningSource, type OpeningPrincipal } from "../service/case-opening.ts";
 import { hashCanonical } from "../lib/ids.ts";
+import { PgCaseRepository, type PgStore } from "../storage/pg.ts";
 
 export const CLIENTES_CASE_READ="clientes.case.read";
 export const CLIENTES_CASE_OPEN="clientes.case.open";
@@ -103,4 +104,37 @@ export function createClientesCapabilityPackage(read:ClientesReadPort,opening?:C
 }
 export function clientesContractDigests(pkg:ReturnType<typeof createClientesCapabilityPackage>){
   return {manifestDigest:hashCanonical(pkg.manifest),contracts:pkg.manifest.capabilities.map(c=>({id:c.id,digest:hashCanonical(c)}))};
+}
+
+/** Trusted application composition only. The host resolves current case ACL
+ * and canonical admitted events; no tenant/token/policy comes from tool input.
+ * The same PostgreSQL repository serves read and opening, avoiding divergence
+ * between a legacy HTTP read and a durable write. Construction performs no I/O. */
+export interface ClientesHostAuthority {
+  authorizeCaseRead(ctx:OpeningPrincipal,caseId:string):Promise<boolean>;
+  opening?:AuthorizedOpeningSource;
+}
+export function createClientesPgCapabilityPackage(store:PgStore,authority:ClientesHostAuthority){
+  const repo=new PgCaseRepository(store);
+  const read:ClientesReadPort={
+    async resolve(ctx,caseId){
+      assertContext(ctx);
+      const tenantId=ctx.tenantId,actorId=ctx.actorId;
+      if(await authority.authorizeCaseRead(ctx,caseId)!==true)throw Error("CLIENTES_ACCESS_DENIED");
+      const current=async()=>{
+        ctx.signal.throwIfAborted();
+        return ctx.tenantId===tenantId&&ctx.actorId===actorId&&
+          await authority.authorizeCaseRead(ctx,caseId)===true;
+      };
+      return {tenantId,actorId,current,async readCase(id,signal){
+        if(id!==caseId||signal!==ctx.signal||!await current())throw Error("CLIENTES_ACCESS_DENIED");
+        signal.throwIfAborted();
+        const row=await repo.get(tenantId,id);
+        if(!row||row.tenantId!==tenantId||row.id!==id)throw Error("CLIENTES_CASE_NOT_FOUND");
+        signal.throwIfAborted();
+        return {tenantId:row.tenantId,id:row.id,state:row.state};
+      }};
+    }
+  };
+  return createClientesCapabilityPackage(read,authority.opening?new CaseOpeningService(authority.opening,repo):undefined);
 }
