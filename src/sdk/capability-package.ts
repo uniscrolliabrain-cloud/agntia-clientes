@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { CaseOpeningService, OpeningPrincipal } from "../service/case-opening.ts";
+import { CaseOpeningOutcomeUnknown, type CaseOpeningService, type OpeningPrincipal } from "../service/case-opening.ts";
 import { hashCanonical } from "../lib/ids.ts";
 
 export const CLIENTES_CASE_READ="clientes.case.read";
@@ -14,6 +14,7 @@ const readResult=z.strictObject({tenantId:z.string().min(1),id:z.string().min(1)
 const receipt=z.strictObject({tenantId:z.string().min(1),caseId:z.string().regex(/^case_[a-f0-9]{32}$/),
   eventId:ref,actorId:z.string().min(1),correlationId:z.string().min(1),inputDigest:z.string().regex(/^[a-f0-9]{64}$/),
   outcome:z.literal("confirmed"),initialState:z.literal("new"),version:z.literal(0)});
+const openingResult=z.union([receipt,z.strictObject({eventId:ref,reconciliationRequired:z.literal(true)})]);
 const preview=z.strictObject({caseId:ref,eventId:ref,dueAt:z.iso.datetime(),slaPolicyId:z.string().min(1),
   slaPolicyVersion:z.string().min(1),inputDigest:z.string().regex(/^[a-f0-9]{64}$/),effect:z.literal("none")});
 export interface ClientesReadPort {
@@ -43,7 +44,7 @@ function verifyReceipt(raw:unknown,ctx:OpeningPrincipal,eventId:string){
 }
 /** Single C8 factory. Host supplies trusted bindings; construction is not grant,
  * registration, migration or provider execution. */
-export function createClientesCapabilityPackage(read:ClientesReadPort,opening?:Pick<CaseOpeningService,"prepare"|"open"|"reconcile">){
+export function createClientesCapabilityPackage(read:ClientesReadPort,opening?:CaseOpeningService){
   const capabilities=[contract(CLIENTES_CASE_READ,"Leer caso autorizado","Lee estado mínimo de un caso.",caseInput,readResult)];
   const executors:Record<string,Executor>={
     [CLIENTES_CASE_READ]:async(raw,ctx)=>{
@@ -62,7 +63,7 @@ export function createClientesCapabilityPackage(read:ClientesReadPort,opening?:P
   if(opening){
     capabilities.push(
       contract(CLIENTES_CASE_PREPARE,"Preparar apertura","Previsualiza caso y SLA sin escritura.",eventInput,preview),
-      contract(CLIENTES_CASE_OPEN,"Abrir caso autorizado","Persiste caso, auditoría y recibo en una transacción.",eventInput,receipt,true),
+      contract(CLIENTES_CASE_OPEN,"Abrir caso autorizado","Persiste caso, auditoría y recibo en una transacción.",eventInput,openingResult,true),
       contract(CLIENTES_CASE_RECONCILE,"Consultar recibo de apertura","Consulta evidencia durable sin reenviar la apertura.",eventInput,receipt.nullable()),
     );
     executors[CLIENTES_CASE_PREPARE]=async(raw,ctx)=>{
@@ -77,8 +78,15 @@ export function createClientesCapabilityPackage(read:ClientesReadPort,opening?:P
     executors[CLIENTES_CASE_OPEN]=async(raw,ctx)=>{
       const {eventId}=eventInput.parse(raw);assertContext(ctx);
       // Do not retry or report rejection after dispatch on ambiguous failure.
+      let rawReceipt:unknown;
       try {
-        const output=verifyReceipt(await opening.open(ctx,eventId),ctx,eventId);
+        rawReceipt=await opening.open(ctx,eventId);
+      }catch(error){
+        if(!(error instanceof CaseOpeningOutcomeUnknown))throw error;
+        return {output:{eventId,reconciliationRequired:true},outcome:"unknown"};
+      }
+      try {
+        const output=verifyReceipt(rawReceipt,ctx,eventId);
         return {output,outcome:"confirmed",externalRef:output.caseId};
       }catch{
         return {output:{eventId,reconciliationRequired:true},outcome:"unknown"};
