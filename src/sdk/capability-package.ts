@@ -34,7 +34,7 @@ function contract(id:string,name:string,description:string,input:z.ZodType,outpu
     tags:["clientes","child-repository"]};
 }
 function assertContext(ctx:OpeningPrincipal){
-  if(!ctx.tenantId||!ctx.actorId||!ctx.idempotencyKey.trim())throw Error("CLIENTES_CONTEXT_REQUIRED");
+  if(!ctx||![ctx.tenantId,ctx.actorId,ctx.idempotencyKey].every(value=>typeof value==="string"&&value.trim().length>0)||!(ctx.signal instanceof AbortSignal))throw Error("CLIENTES_CONTEXT_REQUIRED");
   ctx.signal.throwIfAborted();
 }
 function verifyReceipt(raw:unknown,ctx:OpeningPrincipal,eventId:string){
@@ -45,6 +45,13 @@ function verifyReceipt(raw:unknown,ctx:OpeningPrincipal,eventId:string){
 }
 /** Single C8 factory. Host supplies trusted bindings; construction is not grant,
  * registration, migration or provider execution. */
+function freezeContract<T>(value:T):T {
+  if(value!==null&&typeof value==="object"){
+    for(const child of Object.values(value))freezeContract(child);
+    Object.freeze(value);
+  }
+  return value;
+}
 export function createClientesCapabilityPackage(read:ClientesReadPort,opening?:CaseOpeningService){
   const capabilities=[contract(CLIENTES_CASE_READ,"Leer caso autorizado","Lee estado mínimo de un caso.",caseInput,readResult)];
   const executors:Record<string,Executor>={
@@ -100,7 +107,7 @@ export function createClientesCapabilityPackage(read:ClientesReadPort,opening?:C
       return {output:result===null?null:verifyReceipt(result,ctx,eventId),outcome:"confirmed"};
     };
   }
-  return {manifest:{packageName:"agntia-clientes",version:"0.1.0",origin:"agntia-clientes",contractVersion:1 as const,capabilities},executors};
+  return Object.freeze({manifest:freezeContract({packageName:"agntia-clientes",version:"0.1.0",origin:"agntia-clientes",contractVersion:1 as const,capabilities}),executors:Object.freeze(executors)});
 }
 export function clientesContractDigests(pkg:ReturnType<typeof createClientesCapabilityPackage>){
   return {manifestDigest:hashCanonical(pkg.manifest),contracts:pkg.manifest.capabilities.map(c=>({id:c.id,digest:hashCanonical(c)}))};
