@@ -140,7 +140,9 @@ async function main(): Promise<void> {
     // Real clean consumer of the published C8 subpath; fixture ports only.
     const c8Probe=execFileSync(process.execPath,["--input-type=module","-e",`
       import assert from "node:assert/strict";
-      import {createClientesCapabilityPackage,clientesContractDigests} from "agntia-clientes/capability-package";
+      import {createClientesCapabilityPackage,createClientesPgCapabilityPackage,clientesContractDigests} from "agntia-clientes/capability-package";
+      import {PgStore} from "agntia-clientes/storage/pg";
+      import pg from "pg";
       import {CaseOpeningService} from "agntia-clientes/case-opening";
       const read={resolve:async(ctx,id)=>({tenantId:ctx.tenantId,actorId:ctx.actorId,current:async()=>true,
         readCase:async()=>({tenantId:ctx.tenantId,id,state:"new"})})};
@@ -155,6 +157,15 @@ async function main(): Promise<void> {
       const result=await full.executors["clientes.case.read"]({caseId:"case_fixture"},ctx);
       assert.equal(result.output.id,"case_fixture");
       await assert.rejects(full.executors["clientes.case.open"]({eventId:"event_fixture"},ctx));
+      // No connection is opened: the host denies before database access.
+      const pool=new pg.Pool({host:"127.0.0.1",port:1,connectionTimeoutMillis:100});
+      try{
+        const mounted=createClientesPgCapabilityPackage(new PgStore(pool),{authorizeCaseRead:async()=>false,opening:source});
+        assert.deepEqual(clientesContractDigests(mounted),clientesContractDigests(full));
+        await assert.rejects(mounted.executors["clientes.case.read"]({caseId:"case_fixture"},ctx),/CLIENTES_ACCESS_DENIED/);
+        await assert.rejects(mounted.executors["clientes.case.open"]({eventId:"event_fixture"},ctx),/Evento no autorizado/);
+        assert.equal(pool.totalCount,0);
+      }finally{await pool.end();}
       console.log(JSON.stringify({readOnly:clientesContractDigests(readOnly),full:clientesContractDigests(full)}));
     `],{cwd:hostDir,encoding:"utf8"});
     const digests=JSON.parse(c8Probe.trim());
