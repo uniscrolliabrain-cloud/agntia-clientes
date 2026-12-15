@@ -1,0 +1,178 @@
+{
+  "schemaVersion": "1.0",
+  "repository": "uniscrolliabrain-cloud/agntia-clientes",
+  "branch": "campaign/dogfooding-01/ag04",
+  "codeSha": "bc6ee535319bc88a57bf6ec527c1494caceec71d",
+  "packageName": "agntia-clientes",
+  "version": "0.1.0",
+  "contractVersion": 1,
+  "manifestDigest": null,
+  "artifactDigest": null,
+  "digestStatus": "NOT_RUN: npm run install:check prints measured C8_DIGESTS and ARTIFACT_SHA256; pin exact retained tarball separately",
+  "capabilities": [
+    {
+      "nativeId": "clientes.case.read",
+      "semantic": {
+        "family": "capability",
+        "key": "clientes-case-read"
+      },
+      "source": "agntia-clientes",
+      "symbol": "src/sdk/capability-package.ts#CLIENTES_CASE_READ",
+      "dependency": "src/sdk/client.ts#getCase",
+      "originSha": "913443a84b0436de5d8fbccad3d4796ddbe30861",
+      "permission": "cases.read",
+      "effect": "read",
+      "input": "caseId",
+      "output": "tenantId,id,state",
+      "requiresApproval": false,
+      "retryable": false,
+      "roleSuggested": "atencion-al-cliente",
+      "grant": false,
+      "developed": true,
+      "exported": "source-and-package-export-declared",
+      "installed": false,
+      "published": false,
+      "authorized": false,
+      "ready": false,
+      "tested": "NOT_RUN (regression fixtures prepared)",
+      "blocker": "Host authority and clean build not verified; full C8 requires PostgreSQL, original admitted event and exact revision binding",
+      "example": {
+        "caseId": "case_fixture"
+      },
+      "expectedResult": "tenantId,id,state"
+    },
+    {
+      "nativeId": "clientes.case.prepare",
+      "semantic": {
+        "family": "capability",
+        "key": "clientes-case-prepare"
+      },
+      "source": "agntia-clientes",
+      "symbol": "src/service/case-opening.ts#CaseOpeningService.prepare",
+      "dependency": "src/domain/case-opening.ts#prepareCaseOpening",
+      "originSha": "959821538901170b580d78e983fa10fd9ed83ff1",
+      "permission": "cases.read",
+      "effect": "read",
+      "input": "eventId",
+      "output": "caseId,eventId,dueAt,slaPolicyId,slaPolicyVersion,inputDigest,effect",
+      "requiresApproval": false,
+      "retryable": false,
+      "roleSuggested": "atencion-al-cliente",
+      "grant": false,
+      "developed": true,
+      "exported": "source-and-package-export-declared",
+      "installed": false,
+      "published": false,
+      "authorized": false,
+      "ready": false,
+      "tested": "NOT_RUN (regression fixtures prepared)",
+      "blocker": "Host authority and clean build not verified; full C8 requires PostgreSQL, original admitted event and exact revision binding",
+      "example": {
+        "eventId": "event_fixture"
+      },
+      "expectedResult": "caseId,eventId,dueAt,slaPolicyId,slaPolicyVersion,inputDigest,effect"
+    },
+    {
+      "nativeId": "clientes.case.open",
+      "semantic": {
+        "family": "capability",
+        "key": "clientes-case-open"
+      },
+      "source": "agntia-clientes",
+      "symbol": "src/service/case-opening.ts#CaseOpeningService.open",
+      "dependency": "src/storage/pg.ts#openPreparedCase",
+      "originSha": "80dea6aa82c86c1595117ac41855d2e915a0d0b6",
+      "permission": "cases.write",
+      "effect": "write",
+      "input": "eventId",
+      "output": "CaseOpeningReceipt | {eventId,reconciliationRequired:true}",
+      "requiresApproval": true,
+      "retryable": false,
+      "roleSuggested": "atencion-al-cliente",
+      "grant": false,
+      "developed": true,
+      "exported": "source-and-package-export-declared",
+      "installed": false,
+      "published": false,
+      "authorized": false,
+      "ready": false,
+      "tested": "NOT_RUN (regression fixtures prepared)",
+      "blocker": "Host authority and clean build not verified; full C8 requires PostgreSQL, original admitted event and exact revision binding",
+      "example": {
+        "eventId": "event_fixture"
+      },
+      "expectedResult": "confirmed receipt with externalRef=caseId, or unknown with no externalRef",
+      "idempotency": "tenant+event; same inputDigest/actor/correlationId; no blind retry"
+    },
+    {
+      "nativeId": "clientes.case.reconcile",
+      "semantic": {
+        "family": "capability",
+        "key": "clientes-case-reconcile"
+      },
+      "source": "agntia-clientes",
+      "symbol": "src/service/case-opening.ts#CaseOpeningService.reconcile",
+      "dependency": "src/storage/pg.ts#getOpeningReceipt",
+      "originSha": "2ea82184f341d2b5788093e85d4509334b79276d",
+      "permission": "cases.read",
+      "effect": "read",
+      "input": "eventId",
+      "output": "CaseOpeningReceipt|null",
+      "requiresApproval": false,
+      "retryable": false,
+      "roleSuggested": "atencion-al-cliente",
+      "grant": false,
+      "developed": true,
+      "exported": "source-and-package-export-declared",
+      "installed": false,
+      "published": false,
+      "authorized": false,
+      "ready": false,
+      "tested": "NOT_RUN (regression fixtures prepared)",
+      "blocker": "Host authority and clean build not verified; full C8 requires PostgreSQL, original admitted event and exact revision binding",
+      "example": {
+        "eventId": "event_fixture"
+      },
+      "expectedResult": "confirmed read of authorized original receipt or null (not proof of absence of effect)",
+      "dependencies": [
+        "src/storage/pg.ts#getOpeningReceipt",
+        "src/service/case-opening.ts#AuthorizedOpeningSource.resolveReceiptBinding (optional historical port)"
+      ]
+    }
+  ],
+  "internalComponents": [
+    "prepareCaseOpening: pure domain preparation",
+    "computeDueAt: internal SLA calculation",
+    "openPreparedCase: storage transaction",
+    "getOpeningReceipt: storage lookup",
+    "0007_case_openings.sql: migration"
+  ],
+  "deniedDirectTools": [
+    {
+      "id": "clientes_handoff_propose",
+      "requires": "authenticated /v1/clientes/handoffs and handoff.manage"
+    },
+    {
+      "id": "clientes_integration_health",
+      "requires": "operator-nominated connection and integrations.read"
+    },
+    {
+      "id": "clientes_lead_capture",
+      "requires": "authenticated /v1/clientes/leads and leads.capture"
+    },
+    {
+      "id": "clientes_pipeline_snapshot",
+      "requires": "authenticated /v1/clientes/opportunities and corresponding read authorization"
+    }
+  ],
+  "contractDigests": null,
+  "artifact": null,
+  "packageExport": "agntia-clientes/capability-package",
+  "verification": {
+    "sourceFixture": "test/dogfooding-case-opening.test.ts",
+    "restartHarness": "scripts/db-persistence.ts",
+    "consumerHarness": "scripts/host-install-check.ts",
+    "status": "NOT_RUN",
+    "production": "NOT_DEPLOYED"
+  }
+}
