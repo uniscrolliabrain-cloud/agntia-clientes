@@ -29,7 +29,8 @@ jobs:
         run: |
           mkdir -p artifacts/clientes-c8
           npm pack --pack-destination artifacts/clientes-c8 --json > artifacts/clientes-c8/pack-result.json
-          (cd artifacts/clientes-c8 && sha256sum *.tgz > SHA256SUMS)
+          (cd artifacts/clientes-c8 && sha256sum *.tgz | tee SHA256SUMS)
+          echo "SOURCE_COMMIT=$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         with:
           name: clientes-c8-${{ github.sha }}
