@@ -42,7 +42,12 @@ function assertPrincipal(principal:OpeningPrincipal,eventId:string){
   principal.signal.throwIfAborted();
 }
 export class CaseOpeningService {
-  constructor(private readonly source:AuthorizedOpeningSource,private readonly store:DurableOpeningStore) {}
+  private readonly source:AuthorizedOpeningSource;
+  private readonly store:DurableOpeningStore;
+  constructor(source:AuthorizedOpeningSource,store:DurableOpeningStore) {
+    this.source=source;
+    this.store=store;
+  }
   private async resolve(principal:OpeningPrincipal,eventId:string,purpose:"prepare"|"open"|"reconcile") {
     assertPrincipal(principal,eventId);
     if(this.store.kind!=="postgres") throw notConfigured("Apertura requiere almacenamiento durable");
