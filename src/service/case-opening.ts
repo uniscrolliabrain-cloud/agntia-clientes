@@ -1,8 +1,14 @@
 import { z } from "zod";
 import { prepareCaseOpening, type CaseOpeningContext, type PreparedCaseOpening } from "../domain/case-opening.ts";
 import type { CaseOpeningReceipt } from "../storage/pg.ts";
-import { forbidden, notConfigured } from "../lib/errors.ts";
+import { forbidden, notConfigured, ServiceError } from "../lib/errors.ts";
 
+/** Raised only once the durable store has been invoked. No blind retry. */
+export class CaseOpeningOutcomeUnknown extends ServiceError {
+  constructor() {
+    super("unavailable","Resultado de apertura incierto; consultar recibo",{reconciliationRequired:true,retryable:false});
+  }
+}
 export interface OpeningPrincipal {
   tenantId:string; actorId:string; idempotencyKey:string; signal:AbortSignal;
 }
@@ -42,7 +48,18 @@ export class CaseOpeningService {
     const prepared=await this.resolve(principal,eventId,"open");
     principal.signal.throwIfAborted();
     // Only the durable transaction may confirm. Do not retry on uncertain commit.
-    return this.store.openPreparedCase(principal.tenantId,prepared);
+    try {
+      const receipt=await this.store.openPreparedCase(principal.tenantId,prepared);
+      if(receipt.tenantId!==principal.tenantId || receipt.actorId!==principal.actorId ||
+        receipt.eventId!==eventId || receipt.caseId!==prepared.case.id ||
+        receipt.inputDigest!==prepared.inputDigest || receipt.correlationId!==prepared.correlationId ||
+        receipt.outcome!=="confirmed" || receipt.initialState!=="new" || receipt.version!==0)
+        throw new CaseOpeningOutcomeUnknown();
+      return receipt;
+    } catch {
+      // A transport failure can follow COMMIT. Never convert it into rejection.
+      throw new CaseOpeningOutcomeUnknown();
+    }
   }
   async reconcile(principal:OpeningPrincipal,eventId:string):Promise<CaseOpeningReceipt|null> {
     const prepared=await this.resolve(principal,eventId,"reconcile");
