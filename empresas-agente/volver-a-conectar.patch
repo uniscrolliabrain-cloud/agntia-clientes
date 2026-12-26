@@ -1,0 +1,205 @@
+diff --git a/.dockerignore b/.dockerignore
+index b8d65d354..800d2092e 100644
+--- a/.dockerignore
++++ b/.dockerignore
+@@ -13,6 +13,9 @@ backups
+ # carpetas de cliente sigue fuera del contexto porque son datos de clientes.
+ clientes/*
+ !clientes/_template
++!clientes/maitreya
++clientes/maitreya/*
++!clientes/maitreya/personas
+ sops-examples
+ docs
+ tests
+diff --git a/Dockerfile b/Dockerfile
+index 153846da6..ed45efac8 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -15,7 +15,7 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+ # panel da 404, que es peor que un fallo de build visible.
+ RUN pnpm build:server && pnpm --filter @agente/web build \
+     && chmod a+r package.json prod-ca-2021.crt \
+-    && chmod -R a+rX dist apps/web/dist clientes/_template apps/computer/workspace-template
++    && chmod -R a+rX dist apps/web/dist clientes/_template clientes/maitreya/personas apps/computer/workspace-template
+ 
+ # ---------- runtime ----------
+ FROM node:22-bookworm-slim AS runtime
+@@ -34,12 +34,15 @@ COPY --from=build /app/prod-ca-2021.crt ./prod-ca-2021.crt
+ # PERSONAS_TEMPLATE_IN_IMAGE_V1 (campana 09) - el alta compila las personas de
+ # la plantilla; sin ella en la imagen no hay Laia/Marcos que instalar.
+ COPY --from=build /app/clientes/_template ./clientes/_template
++# The signup compiler validates the pinned Maitreya actor sources in dist.
++COPY --from=build /app/clientes/maitreya/personas ./dist/clientes/maitreya/personas
+ COPY --from=build /app/apps/computer/workspace-template ./dist/apps/computer/workspace-template
+ RUN mkdir -p /data && chown -R node:node /data
+ ENV DATA_DIR=/data
+ USER node
+-# Verify the startup certificate with the runtime permissions.
+-RUN test -r /app/prod-ca-2021.crt
++# Verify the startup certificate and signup assets with the runtime permissions.
++RUN test -r /app/prod-ca-2021.crt \
++    && test -r /app/dist/clientes/maitreya/personas/laia/actor/identity.json
+ EXPOSE 8787
+ ENTRYPOINT ["/usr/bin/tini","--"]
+ CMD ["node","dist/apps/server/src/index.js"]
+diff --git a/apps/server/src/app.ts b/apps/server/src/app.ts
+index 69c191096..559007b41 100644
+--- a/apps/server/src/app.ts
++++ b/apps/server/src/app.ts
+@@ -928,6 +928,8 @@ export async function createApp(
+   const isPublicAuthPath = (path: string) =>
+     path === "/api/auth/login" ||
+     (config.personalSession !== undefined && path === "/api/auth/personal") ||
++    path === "/api/auth/maitreya/signup" ||
++    path === "/api/auth/maitreya/confirm" ||
+     path === "/api/auth/logout" ||
+     (config.personalSession === undefined && PUBLIC_ACCOUNT_PATHS.test(path)) ||
+     path === "/api/portal" || // la página de un cliente: su llave es el permiso
+@@ -1450,6 +1452,8 @@ app.post("/api/billing/customer", async (c) => {
+   {
+     const { signupRoutes } = await import("./auth-signup.ts");
+     app.route("/api/auth", signupRoutes({ db, config, users, tenantService }));
++    const { maitreyaSignupRoutes } = await import("./maitreya-signup.ts");
++    app.route("/api/auth", maitreyaSignupRoutes(db, config, bus));
+   }
+     // TENANT_RATE_LIMITER_WIRE_V1 - limite en memoria para RAG y threads.
+   const tenantLimiter = new RateLimiter(100, 60 * 60 * 1000);
+diff --git a/apps/web/src/components/login-v3/LoginV3.tsx b/apps/web/src/components/login-v3/LoginV3.tsx
+index f53a45a58..a282b74b2 100644
+--- a/apps/web/src/components/login-v3/LoginV3.tsx
++++ b/apps/web/src/components/login-v3/LoginV3.tsx
+@@ -510,6 +510,8 @@ function Acceso({ onLogin, onEnterDemo, error }: LoginV3Props) {
+               </div>
+             </div>
+ 
++            <p><a className="lv3-underlined" href="/api/auth/maitreya/signup">Crear nueva cuenta</a></p>
++
+             {onEnterDemo && (
+               <div className="lv3-demo">
+                 <span>¿Solo quieres ver la interfaz?</span>
+diff --git a/scripts/bootstrap-agency.ts b/scripts/bootstrap-agency.ts
+index 4a20b5671..58bf0caec 100644
+--- a/scripts/bootstrap-agency.ts
++++ b/scripts/bootstrap-agency.ts
+@@ -10,8 +10,8 @@
+ //
+ // Uso:
+ //   pnpm bootstrap:agency --profile=clientes/agntia/agency.json --plan
+-//   pnpm bootstrap:agency --profile=clientes/<slug>/agency.json \
+-//     --humans=../agntiapro-tenant/instalacion/humanos/<slug>.json --create-users
++//   pnpm bootstrap:agency --profile=clientes/agntia-sevende/agency.json \
++//     --humans=../agntiapro-tenant/instalacion/humanos/agntia-sevende.json --create-users
+ //   pnpm bootstrap:agency --admin=tu@agntiapro.com            (owner distinto del de team.json)
+ //   pnpm bootstrap:agency --profile=... --force               (reescribe las SOPs)
+ //
+diff --git a/scripts/pmv-agentes.ts b/scripts/pmv-agentes.ts
+index ebd36d285..318e7f372 100644
+--- a/scripts/pmv-agentes.ts
++++ b/scripts/pmv-agentes.ts
+@@ -9,7 +9,7 @@ import { selectEnrollmentRoster } from "./lib/pmv-enrollment-roster.ts";
+ //   pnpm pmv:agentes publicar --email <owner>[,<admin>...] --confirmo [--empresa=<slug>] [--tenant <tenant>]
+ //     publica y activa los 5 de la empresa en su tenant real (por defecto, el slug);
+ //     todos los emails quedan como owners de la activacion.
+-//   Opcion --empresa=<slug> (PMV_EMPRESA): agntia (por defecto) o cualquier carpeta de clientes/ con team.json.
++//   Opcion --empresa=<slug> (PMV_EMPRESA): agntia (por defecto), agntia-sevende o agntia-iadev.
+ //     Cada empresa tiene su tenant <slug>-pmv y su base local; el equipo sale de
+ //     clientes/<slug>/team.json (agntia usa founderDigitalPositions, como siempre).
+ //
+@@ -46,12 +46,10 @@ type StreamingProvider = BaseStreamingProvider & Partial<SlowProvider>;
+ const ROOT = resolve(import.meta.dirname, "..");
+ // PMV_EMPRESAS_V1 - las tres empresas del founder pasan por el mismo arnes.
+ const EMPRESA = (process.argv.find(a => a.startsWith("--empresa="))?.slice(10) ?? process.env.PMV_EMPRESA ?? "agntia").trim();
+-/** Las empresas viven en clientes/; las de tests/empresas solo existen para probar que no se ven entre ellas. */
+-const companyDir = (slug: string) => existsSync(join(ROOT, "clientes", slug, "team.json")) ? `clientes/${slug}` : `tests/empresas/${slug}`;
+-if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(EMPRESA) || !existsSync(join(ROOT, companyDir(EMPRESA), "team.json")))
++if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(EMPRESA) || !existsSync(join(ROOT, "clientes", EMPRESA, "team.json")))
+   throw Error(`Empresa desconocida: ${EMPRESA} (no hay clientes/${EMPRESA}/team.json)`);
+ const FOUNDER = EMPRESA === "agntia";
+-const COMPANY_DIR = companyDir(EMPRESA);
++const COMPANY_DIR = `clientes/${EMPRESA}`;
+ const DATA = resolve(process.env.PMV_DATA_DIR ?? join(ROOT, ".agente", FOUNDER ? "pmv-agentes" : `pmv-agentes-${EMPRESA}`));
+ const STATE = join(DATA, "pmv.json");
+ const TENANT = process.env.PMV_TENANT ?? `${EMPRESA}-pmv`;
+@@ -63,7 +61,7 @@ const DISPLAY: Record<string, string> = { laia: "Laia", marcos: "Marcos", pedro:
+ /** Equipo gobernado de una empresa. personaId = identityId, unico por empresa: nunca
+  * "laia" o "marcos", que son las personas operativas de bootstrap:agency. */
+ export function rosterFor(empresa: string): Roster[] {
+-  const dir = companyDir(empresa);
++  const dir = `clientes/${empresa}`;
+   if (empresa === "agntia") return founderDigitalPositions.map(([, , identityId]) => {
+     const folder = identityId === "agntia-juan-gestoria" ? "juan" : identityId.replace(/^agntia-/, "");
+     return { dir, folder, identityId, personaId: identityId, displayName: DISPLAY[folder] ?? folder };
+diff --git a/tests/capacidades/sops-agntia-iadev.test.ts b/tests/capacidades/sops-agntia-iadev.test.ts
+index 163a8fc95..ce1601ad9 100644
+--- a/tests/capacidades/sops-agntia-iadev.test.ts
++++ b/tests/capacidades/sops-agntia-iadev.test.ts
+@@ -1,5 +1,5 @@
+ import { test } from "node:test";
+-import { sops } from "../empresas/agntia-iadev/sops.ts";
++import { sops } from "../../clientes/agntia-iadev/sops.ts";
+ import { EMPRESAS } from "./harness.ts";
+ import { verificarSopEmpresarial } from "./sop-empresarial.ts";
+ 
+diff --git a/tests/capacidades/sops-agntia-sevende.test.ts b/tests/capacidades/sops-agntia-sevende.test.ts
+index 069b80c2b..aa53eeb30 100644
+--- a/tests/capacidades/sops-agntia-sevende.test.ts
++++ b/tests/capacidades/sops-agntia-sevende.test.ts
+@@ -1,5 +1,5 @@
+ import { test } from "node:test";
+-import { sops } from "../empresas/agntia-sevende/sops.ts";
++import { sops } from "../../clientes/agntia-sevende/sops.ts";
+ import { EMPRESAS } from "./harness.ts";
+ import { verificarSopEmpresarial } from "./sop-empresarial.ts";
+ 
+diff --git a/tests/company-folders.test.ts b/tests/company-folders.test.ts
+index 10918d133..0ada08ac5 100644
+--- a/tests/company-folders.test.ts
++++ b/tests/company-folders.test.ts
+@@ -1,5 +1,5 @@
+-// COMPANY_FOLDERS_V1 - Agntia y dos empresas de prueba (tests/empresas)
+-// se instalan desde su carpeta. Este test fija lo que
++// COMPANY_FOLDERS_V1 - las tres empresas del fundador (agntia, agntia-sevende,
++// agntia-iadev) se instalan desde su carpeta de clientes/. Este test fija lo que
+ // cada carpeta tiene que cumplir para que bootstrap:agency la acepte y para que
+ // ninguna SOP pueda actuar hacia fuera sin aprobacion.
+ 
+@@ -22,7 +22,6 @@ import {
+ } from "../packages/domain/src/actors/manifest.ts";
+ import { testConfig } from "./helpers/config.ts";
+ 
+-const folder = (slug: string) => slug === "agntia" ? "clientes/agntia" : `tests/empresas/${slug}`;
+ const COMPANIES = ["agntia", "agntia-sevende", "agntia-iadev"] as const;
+ // Herramientas del despliegue de fase 1. Ninguna envia, publica ni cobra:
+ // prepare_* deja una propuesta pendiente de aprobacion humana.
+@@ -44,7 +43,7 @@ const PHASE1_TOOLS = new Set([
+ 
+ for (const slug of COMPANIES) {
+   test(`${slug}: la carpeta valida, con su equipo profesional y SOPs solo de preparacion`, async () => {
+-    const company = await loadCompanyFolder(`${folder(slug)}/agency.json`);
++    const company = await loadCompanyFolder(`clientes/${slug}/agency.json`);
+     assert.equal(company.profile.tenantId, slug);
+     assert.equal(company.personas.length, slug === "agntia" ? 8 : 5);
+     if (slug === "agntia") {
+@@ -75,10 +74,10 @@ for (const slug of COMPANIES) {
+ 
+ for (const slug of COMPANIES) {
+   test(`${slug}: cada profesional tiene sus componentes de actor y sus SOPs reales`, async () => {
+-    const company = await loadCompanyFolder(`${folder(slug)}/agency.json`);
++    const company = await loadCompanyFolder(`clientes/${slug}/agency.json`);
+     for (const { persona, sopIds } of company.personas) {
+       const read = async (name: string) =>
+-        JSON.parse(await readFile(`${folder(slug)}/personas/${persona.id}/actor/${name}.json`, "utf8"));
++        JSON.parse(await readFile(`clientes/${slug}/personas/${persona.id}/actor/${name}.json`, "utf8"));
+       identityComponentSchema.parse(await read("identity"));
+       const professional = professionalComponentSchema.parse(await read("professional"));
+       assert.deepEqual(professional.sopRefs, sopIds, `${slug}/${persona.id}: sopRefs distintos de team.json`);
+@@ -119,7 +118,7 @@ test("una academia se instala con su schema, su owner registrado y su equipo hum
+     await tenants.addMembership(founder.id, "agntia", "owner");
+     await tenants.setMembership(founder.id, "agntia");
+ 
+-    const company = await loadCompanyFolder("tests/empresas/agntia-sevende/agency.json");
++    const company = await loadCompanyFolder("clientes/agntia-sevende/agency.json");
+     await bootstrapAgency(db, config, owner.id, company.profile, {
+       sops: company.sops,
+       personas: company.personas,

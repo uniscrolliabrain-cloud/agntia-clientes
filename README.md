@@ -22,3 +22,7 @@ Primera vertical, ya activada localmente: dos empresas sintéticas → caso → 
 El diseño contempla Chatwoot como primer candidato de canal/bandeja, Twenty o Frappe CRM como CRM opcional, Frappe Helpdesk o Zammad como alternativas de tickets, y puertos propios para atender sin esos backends. No instalar todos por defecto. Un capability report y pruebas contra cada versión decidirán qué se habilita.
 
 Ningún cambio en `/agente` está autorizado ni incluido. Su código se ha consultado solo como fuente de nombres, eventos, identidad y procedencia. Referencia: `54b8d5407a8576459448c4d059a877297d18ca7a`. La instalación está preparada y probada en un host limpio; ejecutarla en `/agente` requiere su checkout autorizado y su token de servicio.
+
+## Empresas guardadas
+
+[`empresas-agente`](empresas-agente/README.md) conserva Maitreya y las dos academias tal como estaban en `agente`, con los pasos para volver a meterlas. No forma parte de este producto.
