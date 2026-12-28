@@ -37,7 +37,7 @@ const historicalBinding=z.strictObject({tenantId:z.string().min(1),actorId:z.str
   caseId:z.string().regex(/^case_[a-f0-9]{32}$/),correlationId:eventRef,inputDigest:z.string().regex(/^[a-f0-9]{64}$/)});
 function assertPrincipal(principal:OpeningPrincipal,eventId:string){
   eventRef.parse(eventId);
-  if(!principal.tenantId || !principal.actorId || !principal.idempotencyKey.trim())
+  if(!principal || ![principal.tenantId,principal.actorId,principal.idempotencyKey].every(value=>typeof value==="string"&&value.trim().length>0) || !(principal.signal instanceof AbortSignal))
     throw forbidden("Contexto de ejecución incompleto");
   principal.signal.throwIfAborted();
 }
@@ -64,6 +64,11 @@ export class CaseOpeningService {
   }
   async open(principal:OpeningPrincipal,eventId:string):Promise<CaseOpeningReceipt> {
     const prepared=await this.resolve(principal,eventId,"open");
+    // Re-resolve the exact admitted payload and current grant before dispatch.
+    const current=await this.resolve(principal,eventId,"open");
+    if(current.inputDigest!==prepared.inputDigest || current.case.id!==prepared.case.id ||
+      current.actorId!==prepared.actorId || current.correlationId!==prepared.correlationId)
+      throw forbidden("Admisión de apertura modificada");
     principal.signal.throwIfAborted();
     // Only the durable transaction may confirm. Do not retry on uncertain commit.
     try {
@@ -110,6 +115,11 @@ export class CaseOpeningService {
       const parsed=historicalBinding.safeParse(current);
       if(!parsed.success || Object.keys(binding).some(key=>binding[key as keyof HistoricalOpeningBinding]!==parsed.data[key as keyof HistoricalOpeningBinding]))
         throw forbidden("Autorización histórica modificada");
+    }else{
+      const current=await this.resolve(principal,eventId,"reconcile");
+      if(current.case.id!==binding.caseId||current.inputDigest!==binding.inputDigest||
+        current.actorId!==binding.actorId||current.correlationId!==binding.correlationId)
+        throw forbidden("Autorización de recibo modificada");
     }
     principal.signal.throwIfAborted();
     return receipt;

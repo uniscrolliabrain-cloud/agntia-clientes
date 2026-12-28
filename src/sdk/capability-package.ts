@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { CaseOpeningOutcomeUnknown, type CaseOpeningService, type OpeningPrincipal } from "../service/case-opening.ts";
+import { CaseOpeningOutcomeUnknown, CaseOpeningService, type AuthorizedOpeningSource, type OpeningPrincipal } from "../service/case-opening.ts";
 import { hashCanonical } from "../lib/ids.ts";
+import { PgCaseRepository, type PgStore } from "../storage/pg.ts";
 
 export const CLIENTES_CASE_READ="clientes.case.read";
 export const CLIENTES_CASE_OPEN="clientes.case.open";
@@ -33,7 +34,7 @@ function contract(id:string,name:string,description:string,input:z.ZodType,outpu
     tags:["clientes","child-repository"]};
 }
 function assertContext(ctx:OpeningPrincipal){
-  if(!ctx.tenantId||!ctx.actorId||!ctx.idempotencyKey.trim())throw Error("CLIENTES_CONTEXT_REQUIRED");
+  if(!ctx||![ctx.tenantId,ctx.actorId,ctx.idempotencyKey].every(value=>typeof value==="string"&&value.trim().length>0)||!(ctx.signal instanceof AbortSignal))throw Error("CLIENTES_CONTEXT_REQUIRED");
   ctx.signal.throwIfAborted();
 }
 function verifyReceipt(raw:unknown,ctx:OpeningPrincipal,eventId:string){
@@ -44,6 +45,13 @@ function verifyReceipt(raw:unknown,ctx:OpeningPrincipal,eventId:string){
 }
 /** Single C8 factory. Host supplies trusted bindings; construction is not grant,
  * registration, migration or provider execution. */
+function freezeContract<T>(value:T):T {
+  if(value!==null&&typeof value==="object"){
+    for(const child of Object.values(value))freezeContract(child);
+    Object.freeze(value);
+  }
+  return value;
+}
 export function createClientesCapabilityPackage(read:ClientesReadPort,opening?:CaseOpeningService){
   const capabilities=[contract(CLIENTES_CASE_READ,"Leer caso autorizado","Lee estado mínimo de un caso.",caseInput,readResult)];
   const executors:Record<string,Executor>={
@@ -99,8 +107,41 @@ export function createClientesCapabilityPackage(read:ClientesReadPort,opening?:C
       return {output:result===null?null:verifyReceipt(result,ctx,eventId),outcome:"confirmed"};
     };
   }
-  return {manifest:{packageName:"agntia-clientes",version:"0.1.0",origin:"agntia-clientes",contractVersion:1 as const,capabilities},executors};
+  return Object.freeze({manifest:freezeContract({packageName:"agntia-clientes",version:"0.1.0",origin:"agntia-clientes",contractVersion:1 as const,capabilities}),executors:Object.freeze(executors)});
 }
 export function clientesContractDigests(pkg:ReturnType<typeof createClientesCapabilityPackage>){
   return {manifestDigest:hashCanonical(pkg.manifest),contracts:pkg.manifest.capabilities.map(c=>({id:c.id,digest:hashCanonical(c)}))};
+}
+
+/** Trusted application composition only. The host resolves current case ACL
+ * and canonical admitted events; no tenant/token/policy comes from tool input.
+ * The same PostgreSQL repository serves read and opening, avoiding divergence
+ * between a legacy HTTP read and a durable write. Construction performs no I/O. */
+export interface ClientesHostAuthority {
+  authorizeCaseRead(ctx:OpeningPrincipal,caseId:string):Promise<boolean>;
+  opening?:AuthorizedOpeningSource;
+}
+export function createClientesPgCapabilityPackage(store:PgStore,authority:ClientesHostAuthority){
+  const repo=new PgCaseRepository(store);
+  const read:ClientesReadPort={
+    async resolve(ctx,caseId){
+      assertContext(ctx);
+      const tenantId=ctx.tenantId,actorId=ctx.actorId;
+      if(await authority.authorizeCaseRead(ctx,caseId)!==true)throw Error("CLIENTES_ACCESS_DENIED");
+      const current=async()=>{
+        ctx.signal.throwIfAborted();
+        return ctx.tenantId===tenantId&&ctx.actorId===actorId&&
+          await authority.authorizeCaseRead(ctx,caseId)===true;
+      };
+      return {tenantId,actorId,current,async readCase(id,signal){
+        if(id!==caseId||signal!==ctx.signal||!await current())throw Error("CLIENTES_ACCESS_DENIED");
+        signal.throwIfAborted();
+        const row=await repo.get(tenantId,id);
+        if(!row||row.tenantId!==tenantId||row.id!==id)throw Error("CLIENTES_CASE_NOT_FOUND");
+        signal.throwIfAborted();
+        return {tenantId:row.tenantId,id:row.id,state:row.state};
+      }};
+    }
+  };
+  return createClientesCapabilityPackage(read,authority.opening?new CaseOpeningService(authority.opening,repo):undefined);
 }
