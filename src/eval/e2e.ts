@@ -1,5 +1,7 @@
 import { loadConfig } from "../config.ts";
-import { buildContext, type AppContext } from "../app/context.ts";
+import { buildContext, testContext as appTestContext, FIXTURE_SECRET, type AppContext } from "../app/context.ts";
+import { createApp } from "../app/http.ts";
+import { mintDevToken } from "../auth/dev-token.ts";
 import { resolveActor } from "../auth/principal.ts";
 import { buildApproval, assertApprovalCovers } from "../domain/approvals.ts";
 import { DispatchWorker, type DispatchPort } from "../jobs/worker.ts";
@@ -67,9 +69,10 @@ export async function runE2E(): Promise<{ scenarios: ScenarioResult[]; executedA
     await scenarioG(),
     await scenarioH(),
     await scenarioI(),
+    await scenarioJ(),
   ];
   return {
-    suite: "agntia-clientes/e2e/A-I",
+    suite: "agntia-clientes/e2e/A-J",
     executedAt: new Date().toISOString(),
     scenarios,
   };
@@ -733,6 +736,186 @@ async function scenarioI(): Promise<ScenarioResult> {
     status: assertions.every((a) => a.ok) ? "PASS" : "FAIL",
     assertions,
     notes: ["tZdata del sistema; versión fijada por política"],
+  };
+}
+
+
+/** J · Captación free-audit: capture → consent → qualify → offer → sequence. Sin envío. */
+async function scenarioJ(): Promise<ScenarioResult> {
+  const assertions: ScenarioResult["assertions"] = [];
+  const ctx = appTestContext();
+  const app = createApp(ctx);
+  const issuer = "https://fixture.supabase.co/auth/v1";
+  const issuedAt = Math.floor(Date.parse(FIXTURE_NOW) / 1000);
+  const token = (sub: string, tenantId?: string) =>
+    mintDevToken({
+      sub,
+      ...(tenantId ? { tenantId } : {}),
+      issuer,
+      audience: "authenticated",
+      secret: FIXTURE_SECRET,
+      issuedAtSeconds: issuedAt,
+      expiresInSeconds: 3600,
+    });
+  const call = async (path: string, init: { method?: string; token?: string; body?: unknown } = {}) => {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (init.token) headers.authorization = `Bearer ${init.token}`;
+    const response = await app.fetch(
+      new Request(`http://localhost${path}`, {
+        method: init.method ?? "GET",
+        headers,
+        ...(init.body ? { body: JSON.stringify(init.body) } : {}),
+      }),
+    );
+    const text = await response.text();
+    return { status: response.status, body: text.length ? JSON.parse(text) : {} };
+  };
+
+  const auth = token(USERS.ownerA, TENANT_A);
+  const captured = await call("/v1/clientes/leads", {
+    method: "POST",
+    token: auth,
+    body: {
+      source: "agentic_search",
+      sourceRef: "slice-mt09",
+      emailRef: "ana.slice@example.com",
+      organizationName: "Acme Slice",
+    },
+  });
+  assertions.push({
+    name: "captura crea lead y opportunity",
+    ok: captured.status === 201 && captured.body.opportunity?.stage === "captured",
+    detail: `status=${captured.status}`,
+  });
+  const replay = await call("/v1/clientes/leads", {
+    method: "POST",
+    token: auth,
+    body: {
+      source: "agentic_search",
+      sourceRef: "slice-mt09",
+      emailRef: "ana.slice@example.com",
+    },
+  });
+  assertions.push({
+    name: "replay no duplica",
+    ok: replay.status === 200 && replay.body.created === false,
+    detail: `created=${String(replay.body.created)}`,
+  });
+
+  const opportunityId = captured.body.opportunity.id as string;
+  const illegal = await call(`/v1/clientes/opportunities/${opportunityId}/transitions`, {
+    method: "POST",
+    token: auth,
+    body: { to: "audit_offered", expectedVersion: captured.body.opportunity.version },
+  });
+  assertions.push({
+    name: "salto de stage es 409",
+    ok: illegal.status === 409,
+    detail: `status=${illegal.status}`,
+  });
+
+  const qualified = await call(`/v1/clientes/opportunities/${opportunityId}/transitions`, {
+    method: "POST",
+    token: auth,
+    body: { to: "qualified", expectedVersion: captured.body.opportunity.version },
+  });
+  const blocked = await call(`/v1/clientes/opportunities/${opportunityId}/transitions`, {
+    method: "POST",
+    token: auth,
+    body: { to: "audit_offered", expectedVersion: qualified.body.opportunity.version },
+  });
+  assertions.push({
+    name: "audit_offered sin consent es 403",
+    ok: blocked.status === 403,
+    detail: `status=${blocked.status}`,
+  });
+  const consent = await call("/v1/clientes/outreach-consents", {
+    method: "POST",
+    token: auth,
+    body: {
+      subjectRef: "ana.slice@example.com",
+      channel: "email",
+      action: "grant",
+      legalBasis: "consent",
+      evidenceRef: "ev-mt09",
+    },
+  });
+  const offered = await call(`/v1/clientes/opportunities/${opportunityId}/transitions`, {
+    method: "POST",
+    token: auth,
+    body: { to: "audit_offered", expectedVersion: qualified.body.opportunity.version },
+  });
+  assertions.push({
+    name: "qualify y audit_offered tras consent",
+    ok: qualified.status === 200 && consent.status === 201 && offered.status === 200,
+    detail: `q=${qualified.status} c=${consent.status} o=${offered.status}`,
+  });
+
+  const offer = await call("/v1/clientes/offers", {
+    method: "POST",
+    token: auth,
+    body: {
+      opportunityId,
+      kind: "free_audit",
+      title: "Auditoria gratis",
+      vertical: "ops",
+      summaryRef: "offer:mt09",
+    },
+  });
+  const proposed = await call(`/v1/clientes/offers/${offer.body.offer.id}/propose`, { method: "POST", token: auth });
+  const enrolled = await call("/v1/clientes/sequences/enrollments", {
+    method: "POST",
+    token: auth,
+    body: { opportunityId, subjectRef: "ana.slice@example.com", sequenceKey: "free-audit-high-roi" },
+  });
+  const advanced = await call(`/v1/clientes/sequences/enrollments/${enrolled.body.enrollment.id}/advance`, {
+    method: "POST",
+    token: auth,
+  });
+  assertions.push({
+    name: "offer, enroll y advance sin envío",
+    ok:
+      proposed.status === 200 &&
+      proposed.body.effect === "none" &&
+      enrolled.status === 201 &&
+      advanced.status === 200 &&
+      advanced.body.effect === "none" &&
+      advanced.body.receipt?.effect === "none",
+    detail: `propose=${proposed.status} advance=${advanced.status}`,
+  });
+  assertions.push({
+    name: "el puerto de canal no envía",
+    ok: ctx.acquisitionChannels.sends === 0,
+    detail: `sends=${ctx.acquisitionChannels.sends}`,
+  });
+
+  const types = ctx.acquisitionEvents.forTenant(TENANT_A).map((event) => event.type);
+  assertions.push({
+    name: "eventos tipados del motion",
+    ok: ["clientes.lead.captured", "clientes.opportunity.stage_changed", "clientes.consent.recorded", "clientes.offer.proposed", "clientes.sequence.advanced"].every(
+      (type) => types.includes(type as never),
+    ),
+    detail: types.join(","),
+  });
+  assertions.push({
+    name: "eventos sin email",
+    ok: ctx.acquisitionEvents.forTenant(TENANT_A).every((event) => !JSON.stringify(event.refs).includes("@")),
+    detail: "refs opacas",
+  });
+
+  const foreign = await call(`/v1/clientes/leads/${captured.body.lead.id}`, { token: token(USERS.ownerB, TENANT_B) });
+  assertions.push({
+    name: "cross-tenant es 404",
+    ok: foreign.status === 404,
+    detail: `status=${foreign.status}`,
+  });
+
+  return {
+    id: "J",
+    name: "captación free-audit sin envío",
+    status: assertions.every((a) => a.ok) ? "PASS" : "FAIL",
+    assertions,
+    notes: ["sin proveedores; effect none en cada mutación"],
   };
 }
 

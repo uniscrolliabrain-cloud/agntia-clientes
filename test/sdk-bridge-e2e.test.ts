@@ -120,9 +120,10 @@ test("C40: juez detecta promesas de efecto y fugas", () => {
   assert.equal(judgeTrajectory(["reply.propose", "refund"], ["reply.propose"]).ok, false);
 });
 
-test("C40: E2E A–I ejecutado pasa las nueve trayectorias", async () => {
+test("C40: E2E A–J ejecutado pasa las diez trayectorias", async () => {
   const result = await runE2E();
-  assert.equal(result.scenarios.length, 9);
+  assert.equal(result.scenarios.length, 10);
+  assert.equal(result.scenarios.some((scenario) => scenario.id === "J"), true);
   const failed = result.scenarios.filter((scenario) => scenario.status !== "PASS");
   assert.deepEqual(
     failed.map((scenario) => `${scenario.id}:${scenario.status}`),
